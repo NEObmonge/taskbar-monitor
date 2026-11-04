@@ -106,65 +106,64 @@ static class History
             .Where(p => p.Length == 2).Select(p => new KeyValuePair<string, double>(p[0], D(p[1]))).ToList();
     }
 
-    // Arma el reporte de las últimas 24 horas como una página HTML y devuelve su ruta.
+    // Arma el reporte de las últimas 24 horas como texto (se abre en el Bloc de notas y se puede pegar en un correo
+    // o un ticket tal cual) y devuelve su ruta.
     public static string Report(double ramTotalGb)
     {
         var to = DateTime.Now;
         var from = to.AddHours(-24);
         var rows = Load(from);
         var es = new CultureInfo("es-ES");
-        var html = new StringBuilder();
-        html.Append("<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>Reporte de CPU y memoria</title><style>")
-            .Append(":root{color-scheme:light dark;--bg:#f3f3f3;--card:#fbfbfb;--fg:#1a1a1a;--muted:#6b6b6b;--line:#e5e5e5;--cpu:#378add;--ram:#ef9f27}")
-            .Append("@media(prefers-color-scheme:dark){:root{--bg:#202020;--card:#2b2b2b;--fg:#f3f3f3;--muted:#a0a0a0;--line:#3a3a3a}}")
-            .Append("body{margin:0;background:var(--bg);color:var(--fg);font:14px 'Segoe UI Variable Text','Segoe UI',sans-serif}")
-            .Append("main{max-width:980px;margin:0 auto;padding:32px 16px}h1{font:600 28px 'Segoe UI Variable Display','Segoe UI',sans-serif;margin:0 0 4px}")
-            .Append(".sub{color:var(--muted);margin-bottom:24px}.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin-bottom:16px}")
-            .Append("h2{font-size:16px;margin:0 0 12px}.stats{display:flex;gap:32px;flex-wrap:wrap;margin-bottom:12px}.stat b{display:block;font-size:22px}")
-            .Append(".stat span{color:var(--muted);font-size:12px}svg{width:100%;height:auto;display:block}table{width:100%;border-collapse:collapse}")
-            .Append("td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:600;font-size:12px}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}")
-            .Append("</style></head><body><main>");
-        html.Append("<h1>CPU y memoria · últimas 24 horas</h1><div class=\"sub\">")
-            .Append(Esc(Environment.MachineName)).Append(" · del ").Append(from.ToString("ddd d MMM HH:mm", es)).Append(" al ").Append(to.ToString("ddd d MMM HH:mm", es)).Append("</div>");
-
+        var t = new StringBuilder();
+        t.AppendLine("CPU Y MEMORIA · ÚLTIMAS 24 HORAS");
+        t.AppendLine(Environment.MachineName + " · del " + from.ToString("ddd d MMM HH:mm", es) + " al " + to.ToString("ddd d MMM HH:mm", es));
+        t.AppendLine(new string('=', 72));
         if (rows.Count == 0)
         {
-            html.Append("<div class=\"card\">Todavía no hay historial. TaskBar Monitor guarda un registro por minuto mientras está abierto; vuelve a generar el reporte en un rato.</div>");
+            t.AppendLine().AppendLine("Todavía no hay historial. TaskBar Monitor guarda un registro por minuto mientras está abierto;")
+             .AppendLine("vuelve a generar el reporte en un rato.");
         }
         else
         {
             double covered = rows.Count / 60.0;
             if (covered < 23.5)
-                html.Append("<div class=\"card\">Hay datos de ").Append(Hours(covered)).Append(" de las últimas 24 horas: solo se registra mientras la app está abierta y el equipo encendido.</div>");
+                t.AppendLine().AppendLine("Hay datos de " + Hours(covered) + " de las 24 horas: solo se registra con la app abierta y el equipo encendido.");
 
             var peakCpu = rows.OrderByDescending(r => r.CpuMax).First();
             var peakRam = rows.OrderByDescending(r => r.Ram).First();
-            int hot = rows.Count(r => r.Cpu >= 90);
-            html.Append("<div class=\"card\"><h2>CPU</h2><div class=\"stats\">")
-                .Append(Stat(rows.Average(r => r.Cpu).ToString("0") + "%", "promedio"))
-                .Append(Stat(peakCpu.CpuMax.ToString("0") + "%", "máximo, a las " + peakCpu.Time.ToString("HH:mm")))
-                .Append(Stat(Hours(hot / 60.0), "sobre 90%"))
-                .Append("</div>").Append(Chart(rows, from, to, r => r.Cpu, "var(--cpu)")).Append("</div>");
-            html.Append("<div class=\"card\"><h2>Memoria</h2><div class=\"stats\">")
-                .Append(Stat(rows.Average(r => r.Ram).ToString("0") + "%", "promedio"))
-                .Append(Stat(peakRam.Ram.ToString("0") + "%", "máximo, a las " + peakRam.Time.ToString("HH:mm") + " (" + peakRam.RamGb.ToString("0.0") + " de " + ramTotalGb.ToString("0.0") + " GB)"))
-                .Append("</div>").Append(Chart(rows, from, to, r => r.Ram, "var(--ram)")).Append("</div>");
+            t.AppendLine().AppendLine("RESUMEN");
+            t.AppendLine("  CPU      promedio " + rows.Average(r => r.Cpu).ToString("0") + "% · máximo " + peakCpu.CpuMax.ToString("0") + "% a las " +
+                peakCpu.Time.ToString("HH:mm") + " · sobre 90%: " + Hours(rows.Count(r => r.Cpu >= 90) / 60.0));
+            t.AppendLine("  Memoria  promedio " + rows.Average(r => r.Ram).ToString("0") + "% · máximo " + peakRam.Ram.ToString("0") + "% a las " +
+                peakRam.Time.ToString("HH:mm") + " (" + peakRam.RamGb.ToString("0.0") + " de " + ramTotalGb.ToString("0.0") + " GB)");
 
-            html.Append("<div class=\"card\"><h2>Procesos que más CPU usaron</h2>")
-                .Append(Table(rows, r => r.TopCpu, "CPU promedio cuando estuvo arriba", v => v.ToString("0.0") + "%")).Append("</div>");
-            html.Append("<div class=\"card\"><h2>Procesos que más memoria usaron</h2>")
-                .Append(Table(rows, r => r.TopMem, "Memoria máxima", v => v >= 1024 ? (v / 1024).ToString("0.0") + " GB" : v.ToString("0") + " MB", true)).Append("</div>");
+            t.AppendLine().AppendLine("POR HORA");
+            t.AppendLine("  Hora    CPU prom  CPU máx  Memoria  Proceso con más CPU");
+            foreach (var hour in rows.GroupBy(r => new DateTime(r.Time.Year, r.Time.Month, r.Time.Day, r.Time.Hour, 0, 0)).OrderBy(g => g.Key))
+            {
+                var topProc = hour.SelectMany(r => r.TopCpu).GroupBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+                    .OrderByDescending(g => g.Sum(p => p.Value)).Select(g => g.Key + " (" + (g.Sum(p => p.Value) / hour.Count()).ToString("0") + "%)").FirstOrDefault() ?? "";
+                t.AppendLine("  " + hour.Key.ToString("HH:mm") + "   " + Pad(hour.Average(r => r.Cpu).ToString("0") + "%", 8) + "  " +
+                    Pad(hour.Max(r => r.CpuMax).ToString("0") + "%", 7) + "  " + Pad(hour.Average(r => r.Ram).ToString("0") + "%", 7) + "  " + topProc);
+            }
+
+            t.AppendLine().AppendLine("PROCESOS QUE MÁS CPU USARON (tiempo entre los 3 primeros · CPU promedio en ese tiempo)");
+            Table(t, rows, r => r.TopCpu, v => v.ToString("0.0") + "%", false);
+            t.AppendLine().AppendLine("PROCESOS QUE MÁS MEMORIA USARON (tiempo entre los 3 primeros · memoria máxima)");
+            Table(t, rows, r => r.TopMem, v => v >= 1024 ? (v / 1024).ToString("0.0") + " GB" : v.ToString("0") + " MB", true);
         }
-        html.Append("<div class=\"sub\">Generado por TaskBar Monitor el ").Append(to.ToString("d 'de' MMMM 'a las' HH:mm", es)).Append(".</div></main></body></html>");
+        t.AppendLine().AppendLine(new string('-', 72)).AppendLine("Generado por TaskBar Monitor el " + to.ToString("d 'de' MMMM 'a las' HH:mm", es) + ".");
 
         string folder = Path.Combine(Paths.Data, "reportes");
         Directory.CreateDirectory(folder);
-        foreach (var old in Directory.GetFiles(folder, "*.html").Where(f => File.GetCreationTime(f) < DateTime.Now.AddDays(-30)))
+        foreach (var old in Directory.GetFiles(folder).Where(f => File.GetCreationTime(f) < DateTime.Now.AddDays(-30)))
             try { File.Delete(old); } catch { }
-        string path = Path.Combine(folder, "reporte-" + to.ToString("yyyy-MM-dd-HHmm") + ".html");
-        File.WriteAllText(path, html.ToString(), Encoding.UTF8);
+        string path = Path.Combine(folder, "reporte-" + to.ToString("yyyy-MM-dd-HHmm") + ".txt");
+        File.WriteAllText(path, t.ToString(), new UTF8Encoding(true)); // con BOM: el Bloc de notas muestra bien los acentos
         return path;
     }
+
+    static string Pad(string s, int width) { return s.PadLeft(width); }
 
     static string Hours(double h)
     {
@@ -173,50 +172,12 @@ static class History
         return whole + " h" + (min > 0 ? " " + min + " min" : "");
     }
 
-    static string Stat(string value, string label) { return "<div class=\"stat\"><b>" + Esc(value) + "</b><span>" + Esc(label) + "</span></div>"; }
-
-    // Gráfico de línea de 0 a 100% con marcas cada 3 horas; los huecos sin datos quedan vacíos.
-    static string Chart(List<Row> rows, DateTime from, DateTime to, Func<Row, double> value, string color)
-    {
-        const double W = 940, H = 180, left = 36, bottom = 22;
-        double span = (to - from).TotalMinutes;
-        Func<DateTime, double> x = t => left + (t - from).TotalMinutes / span * (W - left - 4);
-        Func<double, double> y = v => 6 + (100 - Math.Max(0, Math.Min(100, v))) / 100 * (H - bottom - 6);
-        var sb = new StringBuilder("<svg viewBox=\"0 0 " + W + " " + H + "\" role=\"img\">");
-        foreach (var level in new[] { 0, 50, 100 })
-            sb.Append("<line x1=\"" + left + "\" x2=\"" + W + "\" y1=\"" + F(y(level)) + "\" y2=\"" + F(y(level)) + "\" stroke=\"var(--line)\"/>")
-              .Append("<text x=\"0\" y=\"" + F(y(level) + 4) + "\" font-size=\"11\" fill=\"var(--muted)\">" + level + "%</text>");
-        for (var t = new DateTime(from.Year, from.Month, from.Day, from.Hour - from.Hour % 3, 0, 0).AddHours(3); t < to; t = t.AddHours(3))
-            sb.Append("<text x=\"" + F(x(t)) + "\" y=\"" + (H - 4) + "\" font-size=\"11\" fill=\"var(--muted)\" text-anchor=\"middle\">" + t.ToString("HH:mm") + "</text>");
-        var segment = new List<string>();
-        DateTime last = DateTime.MinValue;
-        Action flush = () =>
-        {
-            if (segment.Count > 1) sb.Append("<polyline fill=\"none\" stroke=\"" + color + "\" stroke-width=\"1.5\" stroke-linejoin=\"round\" points=\"" + string.Join(" ", segment) + "\"/>");
-            segment.Clear();
-        };
-        foreach (var r in rows.OrderBy(r => r.Time))
-        {
-            if (last != DateTime.MinValue && (r.Time - last).TotalMinutes > 3) flush();
-            segment.Add(F(x(r.Time)) + "," + F(y(value(r))));
-            last = r.Time;
-        }
-        flush();
-        return sb.Append("</svg>").ToString();
-    }
-
-    // Por proceso: cuántos minutos estuvo entre los 3 primeros y su valor (promedio o máximo).
-    static string Table(List<Row> rows, Func<Row, List<KeyValuePair<string, double>>> top, string valueTitle, Func<double, string> format, bool max = false)
+    static void Table(StringBuilder t, List<Row> rows, Func<Row, List<KeyValuePair<string, double>>> top, Func<double, string> format, bool max)
     {
         var stats = rows.SelectMany(top).GroupBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
             .Select(g => new { Name = g.Key, Minutes = g.Count(), Value = max ? g.Max(p => p.Value) : g.Average(p => p.Value) })
             .OrderByDescending(s => s.Minutes).ThenByDescending(s => s.Value).Take(8).ToList();
-        var sb = new StringBuilder("<table><tr><th>Proceso</th><th class=\"n\">Tiempo entre los 3 primeros</th><th class=\"n\">" + Esc(valueTitle) + "</th></tr>");
         foreach (var s in stats)
-            sb.Append("<tr><td>" + Esc(s.Name) + "</td><td class=\"n\">" + Hours(s.Minutes / 60.0) + "</td><td class=\"n\">" + format(s.Value) + "</td></tr>");
-        return sb.Append("</table>").ToString();
+            t.AppendLine("  " + s.Name.PadRight(28) + Hours(s.Minutes / 60.0).PadLeft(14) + "   " + format(s.Value).PadLeft(8));
     }
-
-    static string F(double v) { return v.ToString("0.#", Inv); }
-    static string Esc(string s) { return System.Net.WebUtility.HtmlEncode(s); }
 }

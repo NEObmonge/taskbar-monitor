@@ -2392,11 +2392,14 @@ class SettingsForm : Form
     readonly FlowLayoutPanel flow;
     readonly int contentW;
     readonly WinTimer calDelay = new WinTimer { Interval = 700 }, jiraDelay = new WinTimer { Interval = 700 };
-    readonly FieldBox calUrl, jiraSite, jiraEmail, jiraToken;
-    readonly Label calStatus, jiraStatus;
+    readonly FieldBox jiraSite, jiraEmail, jiraToken;
+    FieldBox calUrl; // solo sin cuenta de Google
+    Label calStatus;
+    readonly Label jiraStatus;
     readonly Card reposCard, googleCard;
-    readonly FlowLayoutPanel googleActions;
-    readonly int googleRowY;
+    FlowLayoutPanel googleActions;
+    int googleRowY;
+    bool? calendarWithGoogle; // con qué se armó la tarjeta del calendario
     int calVersion, jiraVersion;
 
     public SettingsForm(bool light, Action onChanged)
@@ -2448,9 +2451,9 @@ class SettingsForm : Form
         ToggleRow(card, "Compilaciones", "Aparece mientras MSBuild compila: repositorio, rama y tiempo. Al terminar muestra si salió bien.", "ShowBuild");
         ToggleRow(card, "Claude", "Aparece cuando tienes sesiones de Claude Code y avisa cuál te hizo una pregunta, pide permiso o terminó. " +
             "Requiere conectar Claude Code más abajo.", "ShowClaude");
-        ToggleRow(card, "Calendario", "Muestra cuánto falta para tu próxima reunión, desde una hora antes, y te deja unirte.", "ShowMeeting");
         ToggleRow(card, "Jira", "Muestra cuántos tickets asignados tienes por hacer y te deja abrirlos.", "ShowJira");
         ToggleRow(card, "Repositorios", "Avisa cuando un repositorio tiene cambios sin commit.", "ShowRepos");
+        ToggleRow(card, "Calendario", "Muestra cuánto falta para tu próxima reunión, desde una hora antes, y te deja unirte.", "ShowMeeting");
         card.Finish();
 
         Section("Claude Code", null);
@@ -2472,28 +2475,6 @@ class SettingsForm : Form
         Row(card, "Conectar con Claude Code", "Agrega hooks en ~/.claude/settings.json para saber qué sesión trabaja, " +
             "te hizo una pregunta, pide permiso o terminó. Aplica a las sesiones que abras después.", claude);
         card.Finish();
-
-        Section("Calendario", null);
-        card = NewCard();
-        googleCard = card;
-        googleRowY = card.Y;
-        googleActions = new FlowLayoutPanel
-        {
-            AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = cardFill, Margin = new Padding(0)
-        };
-        Row(card, "Cuenta de Google", Google.HasClient
-            ? "Inicia sesión para que la app lea tus eventos (solo lectura). La sesión se guarda cifrada en este equipo."
-            : "Esta copia no trae el cliente de Google: coloca google-oauth.json junto al .exe. Mientras tanto puedes usar la dirección iCal.",
-            googleActions);
-        card.Separator();
-        calUrl = FieldRow(card, "O dirección secreta iCal",
-            "Alternativa sin iniciar sesión. En Google Calendar: Configuración → tu calendario → Integrar el calendario. " +
-            "Se guarda cifrada en este equipo.", Config.GetSecret("CalendarIcsUrl"), true, null);
-        calStatus = StatusRow(card);
-        card.Finish();
-        UpdateGoogleRow();
-        calUrl.Box.TextChanged += (o, e) => Restart(calDelay);
-        calDelay.Tick += (o, e) => { calDelay.Stop(); ApplyCalendar(true); };
 
         Section("Jira", null);
         card = NewCard();
@@ -2517,6 +2498,12 @@ class SettingsForm : Form
             "También sirve una carpeta que contenga varios repositorios. Se usan para avisar cambios sin commit y para saber en qué repositorio corre una compilación.");
         reposCard = NewCard();
         BuildRepos();
+
+        // Mismo orden que los indicadores del taskbar: el calendario al final.
+        Section("Calendario", null);
+        googleCard = NewCard();
+        BuildCalendar();
+        calDelay.Tick += (o, e) => { calDelay.Stop(); ApplyCalendar(true); };
         // El relleno inferior de un FlowLayoutPanel con scroll no cuenta: este espacio evita que la última tarjeta quede cortada.
         flow.Controls.Add(new Panel { Size = new Size(1, S(28)), BackColor = page, Margin = new Padding(0) });
 
@@ -2744,6 +2731,7 @@ class SettingsForm : Form
 
     void ApplyCalendar(bool test)
     {
+        if (calUrl == null) return;
         string url = Calendar.Normalize(calUrl.Box.Text);
         if (url != "" && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
@@ -2759,7 +2747,7 @@ class SettingsForm : Form
     void TestCalendar()
     {
         bool google = Google.SignedIn && Google.HasClient;
-        string url = Calendar.Normalize(calUrl.Box.Text);
+        string url = calUrl == null ? "" : Calendar.Normalize(calUrl.Box.Text);
         if (!google && url == "") { calVersion++; SetStatus(calStatus, "", muted); return; }
         int v = ++calVersion;
         SetStatus(calStatus, "Comprobando…", muted);
@@ -2773,11 +2761,49 @@ class SettingsForm : Form
                 catch (WebException) { throw new Exception("No se pudo leer el calendario. Revisa la dirección."); }
             }
             int today = list.Count(m => m.Start.Date == DateTime.Today);
-            return (google ? "Conectado con Google · " : "Conectado · ") + (today == 1 ? "1 reunión hoy" : today + " reuniones hoy");
+            return "Conectado";
         }, (ok, text) => { if (v == calVersion) SetStatus(calStatus, (ok ? "● " : "") + text, ok ? good : bad); });
     }
 
+    // Con la cuenta de Google conectada no hace falta la dirección iCal: la tarjeta se arma según eso.
+    void BuildCalendar()
+    {
+        bool google = Google.SignedIn && Google.HasClient;
+        calendarWithGoogle = google;
+        googleCard.SuspendLayout();
+        googleCard.Reset();
+        googleRowY = googleCard.Y;
+        googleActions = new FlowLayoutPanel
+        {
+            AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = cardFill, Margin = new Padding(0)
+        };
+        Row(googleCard, "Cuenta de Google", Google.HasClient
+            ? "Inicia sesión para que la app lea tus eventos (solo lectura). La sesión se guarda cifrada en este equipo."
+            : "Esta copia no trae el cliente de Google: coloca google-oauth.json junto al .exe. Mientras tanto puedes usar la dirección iCal.",
+            googleActions);
+        calUrl = null;
+        if (!google)
+        {
+            googleCard.Separator();
+            calUrl = FieldRow(googleCard, "O dirección secreta iCal",
+                "Alternativa sin iniciar sesión. En Google Calendar: Configuración → tu calendario → Integrar el calendario. " +
+                "Se guarda cifrada en este equipo.", Config.GetSecret("CalendarIcsUrl"), true, null);
+            calUrl.Box.TextChanged += (o, e) => Restart(calDelay);
+        }
+        calStatus = StatusRow(googleCard);
+        googleCard.Finish();
+        googleCard.ResumeLayout();
+        FillGoogleActions();
+    }
+
     void UpdateGoogleRow()
+    {
+        if (googleCard == null) return;
+        if (calendarWithGoogle != (Google.SignedIn && Google.HasClient)) { BuildCalendar(); TestCalendar(); return; }
+        FillGoogleActions();
+    }
+
+    void FillGoogleActions()
     {
         googleActions.SuspendLayout();
         foreach (Control c in googleActions.Controls.Cast<Control>().ToList()) c.Dispose();
@@ -2876,7 +2902,7 @@ class SettingsForm : Form
             catch (Exception ex) { throw new Exception(Jira.Describe(ex)); }
             var info = Jira.Load(site, email, token, Config.Get("JiraSort", "updated"));
             if (info.Error != "") throw new Exception(info.Error);
-            return "Conectado como " + name + " · " + (info.Issues.Count == 1 ? "1 ticket abierto" : info.Issues.Count + " tickets abiertos");
+            return "Conectado";
         }, (ok, text) => { if (v == jiraVersion) SetStatus(jiraStatus, (ok ? "● " : "") + text, ok ? good : bad); });
     }
 
