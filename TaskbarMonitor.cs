@@ -333,6 +333,33 @@ static class Native
     [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(uint msg, ref APPBARDATA data);
     [DllImport("kernel32.dll")] public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
     [DllImport("kernel32.dll")] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESS_MEMORY_COUNTERS_EX2
+    {
+        public uint cb, PageFaultCount;
+        public UIntPtr PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+            QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage, PrivateWorkingSetSize;
+        public ulong SharedCommitUsage;
+    }
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr h, ref PROCESS_MEMORY_COUNTERS_EX2 c, uint size);
+
+    // Memoria como la columna "Memoria" del Administrador de tareas: el conjunto de trabajo privado (sin las
+    // páginas compartidas con otros procesos). -1 si no se puede leer.
+    public static long PrivateWorkingSet(int pid)
+    {
+        IntPtr h = OpenProcess(0x1000 | 0x0010, false, pid); // QUERY_LIMITED_INFORMATION | VM_READ
+        if (h == IntPtr.Zero) h = OpenProcess(0x1000, false, pid);
+        if (h == IntPtr.Zero) return -1;
+        try
+        {
+            var c = new PROCESS_MEMORY_COUNTERS_EX2 { cb = (uint)Marshal.SizeOf(typeof(PROCESS_MEMORY_COUNTERS_EX2)) };
+            return K32GetProcessMemoryInfo(h, ref c, c.cb) ? (long)c.PrivateWorkingSetSize.ToUInt64() : -1;
+        }
+        finally { CloseHandle(h); }
+    }
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
@@ -2951,6 +2978,10 @@ class MonitorForm : Form
     readonly HashSet<string> removingWorktrees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     volatile string calendarError = "";
     bool menuOpen;
+    float timeCpu;
+    volatile float cpuScale = 1, utility = -1;
+    PerformanceCounter utilityCounter;
+    bool utilityFailed;
     int calDay; // días desde hoy que muestra la tarjeta del calendario; vuelve a hoy al cerrarla
     string lastCalendarDetail;
 
@@ -3139,7 +3170,12 @@ class MonitorForm : Form
         long idle, kernel, user;
         Native.GetSystemTimes(out idle, out kernel, out user);
         long total = (kernel - prevKernel) + (user - prevUser); // kernel incluye idle
-        if (total > 0) cpu = Math.Max(0, Math.Min(100, 100f * (total - (idle - prevIdle)) / total));
+        if (total > 0) timeCpu = Math.Max(0, Math.Min(100, 100f * (total - (idle - prevIdle)) / total));
+        // Como el Administrador de tareas: "% de utilidad del procesador", que cuenta la frecuencia real (turbo o
+        // ahorro de energía). Si ese contador no está disponible, se usa el tiempo de CPU.
+        float u = utility;
+        cpu = u >= 0 ? Math.Min(100, u) : timeCpu;
+        cpuScale = timeCpu > 0.5f && u >= 0 ? cpu / timeCpu : 1;
         prevIdle = idle; prevKernel = kernel; prevUser = user;
 
         var m = new Native.MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(Native.MEMORYSTATUSEX)) };
@@ -3235,6 +3271,7 @@ class MonitorForm : Form
         for (int t = 0; ; t++)
         {
             if (t % 60 == 0 || refreshRepos) { refreshRepos = false; Safe(() => repos = LoadRepos()); }
+            Safe(SampleUtility);
             if (t % 2 == 0)
             {
                 Safe(() => procs = SampleProcesses());
@@ -3986,6 +4023,18 @@ class MonitorForm : Form
     Dictionary<int, TimeSpan> prevCpu = new Dictionary<int, TimeSpan>();
     DateTime prevSample = DateTime.UtcNow;
 
+    void SampleUtility()
+    {
+        if (utilityFailed) return;
+        if (utilityCounter == null)
+        {
+            try { utilityCounter = new PerformanceCounter("Processor Information", "% Processor Utility", "_Total", true); utilityCounter.NextValue(); }
+            catch (Exception ex) { utilityFailed = true; Program.Log("CPU: sin contador de utilidad (" + ex.Message + "), se usa tiempo de CPU"); }
+            return;
+        }
+        utility = utilityCounter.NextValue();
+    }
+
     List<ProcStat> SampleProcesses()
     {
         var now = DateTime.UtcNow;
@@ -3998,14 +4047,15 @@ class MonitorForm : Form
                 if (p.Id == 0) continue;
                 ProcStat s;
                 if (!byName.TryGetValue(p.ProcessName, out s)) byName[p.ProcessName] = s = new ProcStat { Name = p.ProcessName };
-                try { s.Mem += p.WorkingSet64; } catch { }
+                long priv = Native.PrivateWorkingSet(p.Id);
+                if (priv >= 0) s.Mem += priv; else try { s.Mem += p.WorkingSet64; } catch { }
                 try
                 {
                     var used = p.TotalProcessorTime;
                     current[p.Id] = used;
                     TimeSpan before;
                     if (elapsed > 0 && prevCpu.TryGetValue(p.Id, out before))
-                        s.Cpu += 100.0 * (used - before).TotalMilliseconds / elapsed;
+                        s.Cpu += 100.0 * (used - before).TotalMilliseconds / elapsed * cpuScale; // misma escala que el total
                 }
                 catch { }
             }
