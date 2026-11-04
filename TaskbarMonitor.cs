@@ -1558,7 +1558,7 @@ class BuildInfo
     public bool? Ok;
 }
 
-class RepoInfo { public string Name, Path, Branch; public int Changes; }
+class RepoInfo { public string Name, Path, Branch; public int Changes; public bool IsWorktree; }
 #endregion
 
 #region Panel de detalle
@@ -1573,6 +1573,7 @@ class PanelAction
 // Glifos de Segoe Fluent Icons / Segoe MDL2 Assets.
 static class Icons
 {
+    public const string Delete = "\uE74D";
     public const string Stop = "", Cancel = "", Open = "", Join = "",
                         Settings = "", Folder = "", Confirm = "",
                         Chat = "", List = "", Edit = "", Calendar = "\uE787", Refresh = "";
@@ -1791,7 +1792,10 @@ class InfoPopup : Form
                     if (l.RowAct != null)
                     {
                         // Las líneas de un mismo elemento comparten Id, así el fondo de hover las cubre juntas.
-                        var row = new RectangleF(pad - 6 * S, y, inner + 12 * S, lh);
+                        // Llega hasta antes de los botones: pasar sobre un botón no ilumina la línea.
+                        int buttons = (l.Act != null ? 1 : 0) + (l.Act2 != null ? 1 : 0);
+                        float rowRight = pad + inner + (buttons > 0 ? -buttons * 30 * S : 6 * S);
+                        var row = new RectangleF(pad - 6 * S, y, rowRight - (pad - 6 * S), lh);
                         if (hoverId == l.RowAct.Id)
                             using (var b = new SolidBrush(c(Color.FromArgb(16, fg)))) g.FillRectangle(b, row);
                         hits.Add(new KeyValuePair<RectangleF, PanelAction>(row, l.RowAct));
@@ -3660,7 +3664,13 @@ class MonitorForm : Form
                     lines.Add(PanelLine.Row(r.Name + (r.Branch != "" ? " · " + r.Branch : ""),
                         r.Changes == 0 ? "limpio" : r.Changes == 1 ? "1 cambio" : r.Changes + " cambios",
                         r.Changes > 0 ? Warn : (Color?)null)
-                        .With(new PanelAction { Id = "folder:" + r.Path, Icon = Icons.Folder, Tip = "Abrir carpeta", Run = () => Native.Open(repo.Path) })
+                        .With(new PanelAction { Id = "folder:" + r.Path, Icon = Icons.Folder, Tip = "Abrir carpeta", Run = () => Native.Open(repo.Path) },
+                              !r.IsWorktree ? null : new PanelAction
+                              {
+                                  Id = "rmwt:" + r.Path, Icon = Icons.Delete, Confirm = true,
+                                  Tip = r.Changes == 0 ? "Eliminar worktree" : "Eliminar worktree y sus " + (r.Changes == 1 ? "1 cambio" : r.Changes + " cambios") + " sin commit",
+                                  Run = () => RemoveWorktree(repo)
+                              })
                         .OnClick(new PanelAction { Id = "repo:" + r.Path, Run = () => GitHubDesktop.OpenRepo(repo.Path) }));
                 }
                 break;
@@ -3727,6 +3737,36 @@ class MonitorForm : Form
         Notice(popup.Key, failed == 0 ? "Detenido: " + name
             : stopped == 0 ? "No se pudo detener " + name + " (sin permiso)"
             : "Detenidos " + stopped + " procesos de " + name + "; " + failed + " sin permiso");
+    }
+
+    // Quita el worktree desde su repositorio principal (git no deja quitarlo desde adentro). Ya se confirmó en el
+    // panel, así que también se descartan sus cambios sin commit. La rama no se borra.
+    void RemoveWorktree(RepoInfo r)
+    {
+        Notice("wt", "Eliminando " + r.Name + "…");
+        new Thread(() =>
+        {
+            string error = "";
+            try
+            {
+                string common = Git(r.Path, "rev-parse --path-format=absolute --git-common-dir").Trim();
+                string main = Path.GetDirectoryName(common.Replace('/', '\\').TrimEnd('\\'));
+                var psi = new ProcessStartInfo("git", "-C \"" + main + "\" worktree remove --force \"" + r.Path + "\"")
+                {
+                    UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true
+                };
+                using (var p = Process.Start(psi))
+                {
+                    error = p.StandardError.ReadToEnd().Trim();
+                    p.WaitForExit(60000);
+                    if (p.ExitCode == 0) error = "";
+                }
+            }
+            catch (Exception ex) { error = ex.Message; }
+            Program.Log(error == "" ? "Worktree eliminado: " + r.Path : "No se pudo eliminar el worktree " + r.Path + ": " + error);
+            Notice("wt", error == "" ? "Worktree eliminado: " + r.Name : "No se pudo eliminar " + r.Name + ": " + Fmt.Cut(error.Replace("fatal: ", ""), 120));
+            refreshRepos = true;
+        }) { IsBackground = true }.Start();
     }
 
     void CancelBuild(BuildInfo b)
@@ -3913,7 +3953,8 @@ class MonitorForm : Form
                     Name = Path.GetFileName(dir.TrimEnd('\\')),
                     Path = dir,
                     Branch = Git(dir, "branch --show-current").Trim(),
-                    Changes = Git(dir, "status --porcelain").Split('\n').Count(l => l.Trim() != "")
+                    Changes = Git(dir, "status --porcelain").Split('\n').Count(l => l.Trim() != ""),
+                    IsWorktree = File.Exists(Path.Combine(dir, ".git")) // en un worktree, .git es un archivo
                 });
             }
         return list;
