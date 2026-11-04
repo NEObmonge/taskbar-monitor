@@ -37,8 +37,8 @@ using WinTimer = System.Windows.Forms.Timer;
 // Nombre que muestra Windows (Administrador de tareas, aplicaciones de inicio).
 [assembly: System.Reflection.AssemblyTitle("TaskBar Monitor")]
 [assembly: System.Reflection.AssemblyProduct("TaskBar Monitor")]
-[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 static class Program
 {
@@ -173,6 +173,39 @@ static class Config
             Directory.CreateDirectory(Paths.Data);
             File.WriteAllLines(Paths.Config, values.Select(p => p.Key + "=" + p.Value));
         }
+    }
+
+    // Lo que se comparte al exportar: preferencias, sin nada personal (tokens, sesión de Google, correo, posición).
+    static readonly string[] Personal = { "JiraEmail", "GoogleEmail", "Offset" };
+
+    static bool Shareable(KeyValuePair<string, string> p)
+    {
+        return !p.Value.StartsWith("dpapi:") && !Personal.Contains(p.Key, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static void Export(string file)
+    {
+        Dictionary<string, string> copy;
+        lock (gate) { Load(); copy = values.Where(Shareable).ToDictionary(p => p.Key, p => p.Value); }
+        var data = new Dictionary<string, object> { { "app", "TaskBar Monitor" }, { "ajustes", copy } };
+        File.WriteAllText(file, new JavaScriptSerializer().Serialize(data), new UTF8Encoding(false));
+    }
+
+    // Devuelve cuántos ajustes aplicó. Nunca toca tokens ni sesiones aunque el archivo los traiga.
+    public static int Import(string file)
+    {
+        var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+        var settings = Json.Obj(d, "ajustes");
+        if (settings == null) throw new InvalidDataException("El archivo no es un respaldo de ajustes de TaskBar Monitor");
+        int n = 0;
+        foreach (var p in settings)
+        {
+            var pair = new KeyValuePair<string, string>(p.Key, Convert.ToString(p.Value, CultureInfo.InvariantCulture) ?? "");
+            if (!Shareable(pair)) continue;
+            Set(pair.Key, pair.Value);
+            n++;
+        }
+        return n;
     }
 
     static void Load()
@@ -461,6 +494,67 @@ static class Native
 }
 #endregion
 
+#region Actualizaciones
+// Revisa el último release de GitHub y, si es más nuevo, lo baja y lo abre: el .exe nuevo se instala solo en su
+// carpeta y reemplaza a esta versión (ver Installer.SelfInstall).
+static class Updater
+{
+    const string Repo = "NEObmonge/taskbar-monitor";
+    public static volatile string Latest, DownloadUrl, PageUrl;
+    public static volatile bool Installing;
+
+    public static Version Current { get { return typeof(Updater).Assembly.GetName().Version; } }
+
+    public static bool Available
+    {
+        get { Version v; return Latest != null && DownloadUrl != null && Version.TryParse(Latest, out v) && v > Current; }
+    }
+
+    public static string CurrentText { get { var v = Current; return v.Major + "." + v.Minor + "." + v.Build; } }
+
+    public static void Check()
+    {
+        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        string body;
+        using (var wc = new WebClient { Encoding = Encoding.UTF8 })
+        {
+            wc.Headers["User-Agent"] = "TaskbarMonitor";
+            wc.Headers["Accept"] = "application/vnd.github+json";
+            body = wc.DownloadString("https://api.github.com/repos/" + Repo + "/releases/latest");
+        }
+        var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(body);
+        string tag = Json.Str(d, "tag_name").TrimStart('v', 'V');
+        var exe = Json.List(d, "assets").OfType<Dictionary<string, object>>()
+            .FirstOrDefault(a => Json.Str(a, "name").Equals("TaskbarMonitor.exe", StringComparison.OrdinalIgnoreCase));
+        string before = Latest;
+        Latest = tag;
+        PageUrl = Json.Str(d, "html_url");
+        DownloadUrl = exe != null ? Json.Str(exe, "browser_download_url") : null;
+        if (Available && before != tag) Program.Log("Actualización disponible: " + tag);
+    }
+
+    public static void Install()
+    {
+        if (!Available || Installing) return;
+        Installing = true;
+        try
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "TaskbarMonitor-" + Latest + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, "TaskbarMonitor.exe");
+            using (var wc = new WebClient())
+            {
+                wc.Headers["User-Agent"] = "TaskbarMonitor";
+                wc.DownloadFile(DownloadUrl, file);
+            }
+            Program.Log("Actualizando a " + Latest);
+            Process.Start(file); // se copia a la carpeta de instalación, cierra esta versión y abre la nueva
+        }
+        catch (Exception ex) { Program.LogError(ex); Installing = false; throw; }
+    }
+}
+#endregion
+
 #region Claude Code
 class ClaudeSession
 {
@@ -678,7 +772,7 @@ static class Installer
         {
             k.SetValue("DisplayName", "TaskBar Monitor");
             k.SetValue("DisplayIcon", exe + ",0");
-            k.SetValue("DisplayVersion", "1.0.1");
+            k.SetValue("DisplayVersion", Updater.CurrentText);
             k.SetValue("Publisher", "TaskBar Monitor");
             k.SetValue("InstallLocation", Path.GetDirectoryName(exe));
             k.SetValue("UninstallString", "\"" + exe + "\" --uninstall");
@@ -1662,7 +1756,7 @@ class PanelAction
 // Glifos de Segoe Fluent Icons / Segoe MDL2 Assets.
 static class Icons
 {
-    public const string Report = "\uE9F9", Delete = "\uE74D", Sort = "\uE8CB", Previous = "\uE76B", Next = "\uE76C";
+    public const string Download = "\uE896", Report = "\uE9F9", Delete = "\uE74D", Sort = "\uE8CB", Previous = "\uE76B", Next = "\uE76C";
     public const string Stop = "", Cancel = "", Open = "", Join = "",
                         Settings = "", Folder = "", Confirm = "",
                         Chat = "", List = "", Edit = "", Calendar = "\uE787", Refresh = "";
@@ -2504,6 +2598,18 @@ class SettingsForm : Form
         googleCard = NewCard();
         BuildCalendar();
         calDelay.Tick += (o, e) => { calDelay.Stop(); ApplyCalendar(true); };
+
+        Section("General", null);
+        card = NewCard();
+        Row(card, "Exportar ajustes", "Guarda tus preferencias en un archivo para pasárselo a otra persona o a otro equipo. " +
+            "No incluye tokens, la sesión de Google ni tu correo.", Link("Exportar…", ExportSettings));
+        card.Separator();
+        Row(card, "Importar ajustes", "Aplica las preferencias de un archivo exportado. Tus tokens y sesiones no cambian.", Link("Importar…", ImportSettings));
+        card.Separator();
+        var version = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = cardFill, Margin = new Padding(0) };
+        Row(card, "Versión " + Updater.CurrentText, "La app revisa si hay una versión nueva al abrir y cada 6 horas; si la hay, aparece un ícono en el taskbar para actualizar.", version);
+        FillVersion(version);
+        card.Finish();
         // El relleno inferior de un FlowLayoutPanel con scroll no cuenta: este espacio evita que la última tarjeta quede cortada.
         flow.Controls.Add(new Panel { Size = new Size(1, S(28)), BackColor = page, Margin = new Padding(0) });
 
@@ -2765,6 +2871,62 @@ class SettingsForm : Form
         }, (ok, text) => { if (v == calVersion) SetStatus(calStatus, (ok ? "● " : "") + text, ok ? good : bad); });
     }
 
+    void FillVersion(FlowLayoutPanel panel)
+    {
+        foreach (Control c in panel.Controls.Cast<Control>().ToList()) c.Dispose();
+        if (Updater.Available)
+        {
+            var button = AccentButton("Actualizar a " + Updater.Latest);
+            button.Click += (o, e) =>
+            {
+                button.Enabled = false;
+                Background(() => { Updater.Install(); return ""; }, (ok, text) => { if (!ok) { button.Enabled = true; MessageBox.Show(this, "No se pudo descargar la actualización.\n\n" + text, "Ajustes"); } });
+            };
+            panel.Controls.Add(button);
+        }
+        else
+        {
+            var check = Link("Buscar actualizaciones", () => { });
+            check.Click += (o, e) =>
+            {
+                check.Text = "Buscando…";
+                Background(() => { Updater.Check(); return ""; }, (ok, text) =>
+                {
+                    if (!ok) { check.Text = "No se pudo revisar"; return; }
+                    if (Updater.Available) FillVersion(panel); else check.Text = "Estás al día";
+                });
+            };
+            panel.Controls.Add(check);
+        }
+    }
+
+    void ExportSettings()
+    {
+        using (var dlg = new SaveFileDialog { Filter = "Ajustes de TaskBar Monitor (*.json)|*.json", FileName = "taskbar-monitor-ajustes.json" })
+        {
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            try { Config.Export(dlg.FileName); }
+            catch (Exception ex) { MessageBox.Show(this, "No se pudo exportar.\n\n" + ex.Message, "Ajustes"); }
+        }
+    }
+
+    void ImportSettings()
+    {
+        using (var dlg = new OpenFileDialog { Filter = "Ajustes de TaskBar Monitor (*.json)|*.json" })
+        {
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                Config.Import(dlg.FileName);
+                onChanged();
+                // Se vuelve a abrir Ajustes para mostrar lo importado: abrir el .exe otra vez abre los ajustes.
+                Close();
+                Process.Start(Application.ExecutablePath);
+            }
+            catch (Exception ex) { MessageBox.Show(this, "No se pudo importar.\n\n" + ex.Message, "Ajustes"); }
+        }
+    }
+
     // Con la cuenta de Google conectada no hace falta la dirección iCal: la tarjeta se arma según eso.
     void BuildCalendar()
     {
@@ -2975,7 +3137,7 @@ class MonitorForm : Form
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string AppName = "TaskBar Monitor";
-    static readonly string[] Order = { "cpu", "ram", "build", "claude", "jira", "wt", "meet", "idle" }; // el calendario siempre al final
+    static readonly string[] Order = { "cpu", "ram", "build", "claude", "jira", "wt", "update", "meet", "idle" }; // el calendario siempre al final
 
     static readonly Color Warn = Color.FromArgb(239, 159, 39);
     static readonly Color High = Color.FromArgb(226, 75, 74);
@@ -3227,6 +3389,9 @@ class MonitorForm : Form
                     Native.Open(url != "" ? url : j.Site + "/issues/?jql=" + Uri.EscapeDataString(Jira.Jql(Config.Get("JiraSort", "updated"))));
                 }
                 break;
+            case "update":
+                InstallUpdate();
+                break;
             case "wt":
                 var dirty = repos.FirstOrDefault(r => r.Changes > 0);
                 GitHubDesktop.OpenApp(dirty != null ? dirty.Path : null);
@@ -3323,7 +3488,7 @@ class MonitorForm : Form
                 if (menu.Visible) menu.Frame(); // después de la tarjeta, para quedar encima
             }
         }
-        animTimer.Enabled = Visible && (moving || popup.Visible || hotSeconds >= 30 || buildsRunning.Length > 0 || sessions.Any(s => s.NeedsYou));
+        animTimer.Enabled = Visible && (moving || popup.Visible || Updater.Installing || hotSeconds >= 30 || buildsRunning.Length > 0 || sessions.Any(s => s.NeedsYou));
     }
 
     // El panel se abre al pasar sobre un indicador y sigue abierto mientras el mouse esté en el indicador o en el panel.
@@ -3354,6 +3519,7 @@ class MonitorForm : Form
         {
             if (t % 60 == 0 || refreshRepos) { refreshRepos = false; Safe(() => repos = LoadRepos()); }
             Safe(SampleUtility);
+            if (t % 21600 == 60) Safe(Updater.Check); // al minuto de abrir y cada 6 horas
             if (t % 2 == 0)
             {
                 Safe(() => procs = SampleProcesses());
@@ -3408,6 +3574,7 @@ class MonitorForm : Form
         if (Config.Flag("ShowClaude") && sessions.Count > 0) keys.Add("claude");
         if (Config.Flag("ShowJira") && jira.Configured) keys.Add("jira");
         if (Config.Flag("ShowRepos") && repos.Any(r => r.Changes > 0)) keys.Add("wt");
+        if (Updater.Available) keys.Add("update");
         if (Config.Flag("ShowMeeting") && calendarConfigured) keys.Add("meet");
         if (keys.Count == 0) keys.Add("idle"); // con todo apagado queda un punto para poder abrir los ajustes
         return keys;
@@ -3653,6 +3820,10 @@ class MonitorForm : Form
                 DrawLogo(g, icon, a, "git", fg);
                 badge = Warn;
                 break;
+            case "update":
+                if (Updater.Installing) DrawSpinner(g, icon, a, Environment.TickCount);
+                else { DrawGlyph(g, icon, a, Icons.Download, fg); badge = Blue; }
+                break;
         }
         if (badge.HasValue) DrawBadge(g, icon, a, badge.Value, badgePulse);
         if (!vertical && key == "meet" && Line(key) != "") DrawLine(g, key, icon.Right + 6 * scale, r, a);
@@ -3895,6 +4066,19 @@ class MonitorForm : Form
                 if (j.Issues.Count > shown) lines.Add(PanelLine.Muted("y " + (j.Issues.Count - shown) + " más"));
                 break;
 
+            case "update":
+                lines.Add(PanelLine.Title("Actualización disponible").With(new PanelAction
+                {
+                    Id = "update", Icon = Icons.Download, Tip = "Actualizar ahora", Busy = () => Updater.Installing, Run = InstallUpdate
+                }));
+                lines.Add(PanelLine.Row("Versión nueva", Updater.Latest ?? "", Blue));
+                lines.Add(PanelLine.Row("Tienes", Updater.CurrentText));
+                lines.Add(PanelLine.Row("Novedades", "").With(new PanelAction
+                {
+                    Id = "update-notes", Icon = Icons.Open, Tip = "Ver el release en GitHub", Run = () => Native.Open(Updater.PageUrl)
+                }));
+                break;
+
             case "wt":
                 lines.Add(PanelLine.Title("Repositorios"));
                 foreach (var r in repos)
@@ -3964,7 +4148,25 @@ class MonitorForm : Form
         section("Dirección", Jira.Directions, "JiraSortDir", "desc", true);
         return lines;
     }
+    void InstallUpdate()
+    {
+        new Thread(() =>
+        {
+            try { Updater.Install(); }
+            catch { Notice("update", "No se pudo descargar la actualización"); }
+        }) { IsBackground = true }.Start();
+    }
+
     volatile bool reporting;
+
+    // El Bloc de notas de Windows directamente: la asociación de .txt puede apuntar a un alias de la Tienda que no
+    // existe (pasa en Windows Server) y Windows solo muestra "no se encuentra la ruta".
+    static void OpenText(string path)
+    {
+        string notepad = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe");
+        if (File.Exists(notepad)) Process.Start(notepad, "\"" + path + "\"");
+        else Native.Open(path);
+    }
 
     // Reporte de CPU y memoria de las últimas 24 horas, como página en el navegador.
     PanelAction ReportAction()
@@ -3978,7 +4180,7 @@ class MonitorForm : Form
                 double total = ramTotalGb;
                 new Thread(() =>
                 {
-                    try { Native.Open(History.Report(total)); }
+                    try { OpenText(History.Report(total)); }
                     catch (Exception ex) { Program.LogError(ex); Notice(popup.Key, "No se pudo generar el reporte"); }
                     finally { reporting = false; }
                 }) { IsBackground = true }.Start();

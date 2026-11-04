@@ -25,6 +25,8 @@ con 10 px a cada lado (5 px en los anillos).
 
 Para desinstalarla: **Configuración → Aplicaciones instaladas → TaskBar Monitor → Desinstalar**.
 
+Las versiones nuevas llegan solas: la app revisa los releases de GitHub al abrir y cada 6 horas, y si hay una nueva muestra un ícono de descarga en el taskbar para actualizar con un clic. En **Ajustes → General** se puede buscar a mano y también exportar o importar las preferencias (sin tokens ni sesiones) para pasárselas a otra persona.
+
 ## Capturas
 
 Las capturas son simuladas, con datos de ejemplo. Se generan con `tools\screenshots.cs` (compilarlo con `csc` y
