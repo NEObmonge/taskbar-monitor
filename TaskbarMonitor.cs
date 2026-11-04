@@ -247,6 +247,8 @@ static class Json
 
 static class Fmt
 {
+    public static string Capital(string s) { return s.Length == 0 ? s : char.ToUpper(s[0]) + s.Substring(1); }
+
     public static string Cut(string s, int max)
     {
         if (string.IsNullOrEmpty(s)) return "";
@@ -1039,7 +1041,7 @@ static class Calendar
         using (var wc = new WebClient { Encoding = Encoding.UTF8 }) ics = wc.DownloadString(url);
         if (!ics.Contains("BEGIN:VCALENDAR")) throw new InvalidDataException("La dirección no devuelve un calendario iCal");
         var today = DateTime.Now.Date;
-        return Parse(ics, today, today.AddDays(2));
+        return Parse(ics, today.AddDays(-7), today.AddDays(15)); // una semana atrás y dos adelante, para moverse de día
     }
 
     static List<Meeting> Parse(string ics, DateTime from, DateTime to)
@@ -1328,9 +1330,9 @@ static class Google
     {
         string token = AccessToken();
         var today = DateTime.Now.Date;
-        string url = "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=100" +
-            "&timeMin=" + E(new DateTimeOffset(today).ToString("yyyy-MM-ddTHH:mm:sszzz")) +
-            "&timeMax=" + E(new DateTimeOffset(today.AddDays(2)).ToString("yyyy-MM-ddTHH:mm:sszzz"));
+        string url = "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=250" +
+            "&timeMin=" + E(new DateTimeOffset(today.AddDays(-7)).ToString("yyyy-MM-ddTHH:mm:sszzz")) +
+            "&timeMax=" + E(new DateTimeOffset(today.AddDays(15)).ToString("yyyy-MM-ddTHH:mm:sszzz"));
         string body;
         using (var wc = new WebClient { Encoding = Encoding.UTF8 })
         {
@@ -1594,10 +1596,80 @@ class PanelAction
     public bool IsBusy { get { try { return Busy != null && Busy(); } catch { return false; } } }
 }
 
+// Menú contextual con el aspecto de Windows 11: esquinas redondeadas (las pone DWM), fondo liso, elementos con
+// hover redondeado, Segoe UI Variable y la marca de verificación de Segoe Fluent Icons.
+static class Fluent
+{
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    public static void Style(ContextMenuStrip menu, bool light, float s)
+    {
+        var r = new Renderer(light, s);
+        menu.Renderer = r;
+        menu.BackColor = r.Back;
+        menu.ForeColor = r.Text;
+        menu.Font = InfoPopup.PickFont(new[] { "Segoe UI Variable Text", "Segoe UI" }, 12f * s);
+        menu.Padding = new Padding(0, (int)(4 * s), 0, (int)(4 * s));
+        menu.DropShadowEnabled = true;
+        menu.Opening += (o, e) => { foreach (ToolStripItem i in menu.Items) { i.Padding = new Padding((int)(4 * s), (int)(5 * s), (int)(12 * s), (int)(5 * s)); } };
+        menu.HandleCreated += (o, e) => { int round = 2; DwmSetWindowAttribute(menu.Handle, 33, ref round, 4); }; // DWMWCP_ROUND
+    }
+
+    class Renderer : ToolStripRenderer
+    {
+        public readonly Color Back, Text, Muted, Hover, Line;
+        readonly float s;
+        readonly Font glyph;
+
+        public Renderer(bool light, float s)
+        {
+            this.s = s;
+            Back = light ? Color.FromArgb(249, 249, 249) : Color.FromArgb(44, 44, 44);
+            Text = light ? Color.FromArgb(26, 26, 26) : Color.White;
+            Muted = light ? Color.FromArgb(110, 110, 110) : Color.FromArgb(160, 160, 160);
+            Hover = light ? Color.FromArgb(14, 0, 0, 0) : Color.FromArgb(18, 255, 255, 255);
+            Line = light ? Color.FromArgb(20, 0, 0, 0) : Color.FromArgb(24, 255, 255, 255);
+            glyph = InfoPopup.PickFont(new[] { "Segoe Fluent Icons", "Segoe MDL2 Assets" }, 12f * s);
+        }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(Back); }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) { } // el borde lo pone Windows
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected || !e.Item.Enabled) return;
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = new RectangleF(4 * s, 1 * s, e.Item.Width - 8 * s, e.Item.Height - 2 * s);
+            using (var path = Native.RoundRect(r, 4 * s)) using (var b = new SolidBrush(Hover)) g.FillPath(b, path);
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item is ToolStripLabel ? Muted : Text;
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            using (var b = new SolidBrush(Text))
+                e.Graphics.DrawString(Icons.Confirm, glyph, b, e.ImageRectangle,
+                    new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            float y = e.Item.Height / 2f;
+            using (var p = new Pen(Line, 1)) e.Graphics.DrawLine(p, 0, y, e.Item.Width, y);
+        }
+    }
+}
+
 // Glifos de Segoe Fluent Icons / Segoe MDL2 Assets.
 static class Icons
 {
-    public const string Delete = "\uE74D", Sort = "\uE8CB";
+    public const string Delete = "\uE74D", Sort = "\uE8CB", Previous = "\uE76B", Next = "\uE76C";
     public const string Stop = "", Cancel = "", Open = "", Join = "",
                         Settings = "", Folder = "", Confirm = "",
                         Chat = "", List = "", Edit = "", Calendar = "\uE787", Refresh = "";
@@ -2878,6 +2950,8 @@ class MonitorForm : Form
     volatile bool refreshCalendar, refreshJira, refreshRepos, calendarConfigured, loadingJira, loadingCalendar;
     readonly HashSet<string> removingWorktrees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     volatile string calendarError = "";
+    bool menuOpen;
+    int calDay; // días desde hoy que muestra la tarjeta del calendario; vuelve a hoy al cerrarla
     string lastCalendarDetail;
 
     public MonitorForm()
@@ -3061,6 +3135,7 @@ class MonitorForm : Form
     #region Ciclo principal
     void Tick()
     {
+        if (!popup.IsOpen) calDay = 0;
         long idle, kernel, user;
         Native.GetSystemTimes(out idle, out kernel, out user);
         long total = (kernel - prevKernel) + (user - prevUser); // kernel incluye idle
@@ -3151,7 +3226,7 @@ class MonitorForm : Form
                 Frame();
             }
         }
-        else if (popup.Contains(p) || (Visible && Bounds.Contains(p))) lastInsideTick = now;
+        else if (popup.Contains(p) || (Visible && Bounds.Contains(p)) || menuOpen) lastInsideTick = now; // con su menú abierto la tarjeta sigue
         else if (popup.IsOpen && now - lastInsideTick > 350) { popup.Close(true); Frame(); }
     }
 
@@ -3448,6 +3523,7 @@ class MonitorForm : Form
                 if (needsYou) { badge = Clay; badgePulse = pulse; }
                 else if (list.Any(s => s.State == "error" && !s.Seen)) badge = High;
                 else if (list.Any(s => s.State == "terminó" && !s.Seen && (DateTime.UtcNow - s.Time).TotalMinutes < 60)) badge = Blue;
+                else if (list.Any(s => s.State == "trabajando")) badge = Color.FromArgb(128, 128, 128); // gris, como en la app de Claude
                 break;
             case "jira":
                 DrawLogo(g, icon, a, "jira", fg);
@@ -3639,16 +3715,23 @@ class MonitorForm : Form
                 }
                 else lines.Add(PanelLine.Title("Calendario").With(RefreshAction(key)));
                 if (calendarError != "") lines.Add(PanelLine.Muted(calendarError, High));
-                var rest = meetings.Where(x => x != m && x.End > now && x.Start.Date == now.Date).ToList();
+                // Día que se está viendo, con botones para moverse (una semana atrás, dos adelante).
+                var day = now.Date.AddDays(calDay);
+                string dayName = calDay == 0 ? "Hoy" : calDay == 1 ? "Mañana" : calDay == -1 ? "Ayer"
+                    : Fmt.Capital(day.ToString("dddd d 'de' MMMM", new CultureInfo("es-ES")));
+                lines.Add(PanelLine.Row(m != null && calDay == 0 ? "Resto del día" : dayName, "").With(
+                    new PanelAction { Id = "day-next", Icon = Icons.Next, Tip = "Día siguiente", Enabled = calDay < 14, Run = () => calDay++ },
+                    new PanelAction { Id = "day-prev", Icon = Icons.Previous, Tip = "Día anterior", Enabled = calDay > -7, Run = () => calDay-- }));
+                var rest = meetings.Where(x => x != m && x.Start.Date == day && (calDay != 0 || x.End > now)).OrderBy(x => x.Start).ToList();
                 if (rest.Count > 0)
                 {
-                    lines.Add(PanelLine.Header(m != null ? "Resto del día" : "Hoy"));
-                    foreach (var x in rest.Take(6))
+                    foreach (var x in rest.Take(8))
                         lines.Add(PanelLine.Row(x.Start.ToString("HH:mm") + "  " + x.Title,
-                                x.Start > now ? "en " + Fmt.Until(x.Start - now) : "en curso", x.Start > now ? (Color?)null : Blue)
+                                calDay != 0 ? x.End.ToString("HH:mm") : x.Start > now ? "en " + Fmt.Until(x.Start - now) : "en curso",
+                                calDay == 0 && x.Start <= now ? Blue : (Color?)null)
                             .With(JoinAction(x)));
                 }
-                else if (m == null && calendarError == "") lines.Add(PanelLine.Muted("No tienes más reuniones hoy"));
+                else if (calendarError == "") lines.Add(PanelLine.Muted(calDay == 0 ? "No tienes más reuniones hoy" : "Sin reuniones"));
                 break;
 
             case "jira":
@@ -3720,10 +3803,11 @@ class MonitorForm : Form
     void ShowJiraMenu()
     {
         var menu = new ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
+        Fluent.Style(menu, lightTheme, scale);
         Action<string, string[,], string, string, bool> section = (title, options, key, def, reload) =>
         {
             if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(new ToolStripLabel(title) { ForeColor = SystemColors.GrayText });
+            menu.Items.Add(new ToolStripLabel(title)); // el renderer le da el tono secundario
             string current = Config.Get(key, def);
             for (int i = 0; i < options.GetLength(0); i++)
             {
@@ -3736,7 +3820,8 @@ class MonitorForm : Form
         section("Agrupar por", Jira.Groups, "JiraGroup", "status", false);
         section("Ordenar por", Jira.Sorts, "JiraSort", "updated", true);
         section("Dirección", Jira.Directions, "JiraSortDir", "desc", true);
-        menu.Closed += (o, e) => BeginInvoke((Action)menu.Dispose);
+        menuOpen = true;
+        menu.Closed += (o, e) => { menuOpen = false; BeginInvoke((Action)menu.Dispose); };
         menu.Show(Cursor.Position);
     }
 
