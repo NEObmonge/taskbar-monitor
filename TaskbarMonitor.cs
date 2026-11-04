@@ -769,30 +769,52 @@ static class ClaudeDesktop
     }
 }
 
-// GitHub Desktop: con su enlace x-github-client://openLocalRepo/<carpeta> abre ese repositorio (o worktree) y lo
-// deja seleccionado; si todavía no lo tiene, ofrece agregarlo.
+// GitHub Desktop. Para abrir un repositorio se le pasa su enlace x-github-client://openLocalRepo/<carpeta>
+// directamente al .exe (como hace Windows con --protocol-launcher): así no lo intercepta otra app registrada para
+// enlaces de Git, como TortoiseGit. Si todavía no tiene ese repositorio o worktree, ofrece agregarlo.
 static class GitHubDesktop
 {
-    public static bool Installed
+    // El .exe de la versión instalada, según el registro del enlace (cambia de carpeta en cada actualización).
+    static string Exe
     {
         get
         {
-            try { using (var k = Registry.ClassesRoot.OpenSubKey(@"x-github-client\shell\open\command")) return k != null; }
-            catch { return false; }
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\x-github-client\shell\open\command"))
+                {
+                    var m = Regex.Match(k == null ? "" : k.GetValue("") as string ?? "", "^\"([^\"]+)\"");
+                    if (m.Success && File.Exists(m.Groups[1].Value)) return m.Groups[1].Value;
+                }
+            }
+            catch { }
+            string stub = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GitHubDesktop", "GitHubDesktop.exe");
+            return File.Exists(stub) ? stub : null;
         }
     }
 
+    public static bool Installed { get { return Exe != null; } }
+
     public static readonly string[,] ClickOptions = { { "desktop", "GitHub Desktop" }, { "folder", "Carpeta" } };
 
-    // Abre el repositorio según lo elegido en Ajustes: GitHub Desktop (si está instalado) o el Explorador.
+    static bool UseDesktop { get { return Config.Get("RepoClick", "desktop") == "desktop" && Installed; } }
+
+    // Clic en el ícono: solo abre la aplicación (o la carpeta del primer repositorio con cambios).
+    public static void OpenApp(string fallbackPath)
+    {
+        if (UseDesktop) Process.Start(Exe);
+        else if (fallbackPath != null) Native.Open(fallbackPath);
+    }
+
+    // Clic en un repositorio del panel: GitHub Desktop cambia a ese repositorio o worktree.
     public static void OpenRepo(string path)
     {
-        if (Config.Get("RepoClick", "desktop") == "desktop" && Installed)
-            Process.Start("x-github-client://openLocalRepo/" + Uri.EscapeDataString(path.Replace('\\', '/')));
-        else Native.Open(path);
+        if (!UseDesktop) { Native.Open(path); return; }
+        string url = "x-github-client://openLocalRepo/" + Uri.EscapeDataString(path.Replace('\\', '/'));
+        Process.Start(new ProcessStartInfo(Exe, "--protocol-launcher \"" + url + "\"") { UseShellExecute = false });
+        Program.Log("GitHub Desktop: abrir " + path);
     }
 }
-
 // Conecta o desconecta los hooks de Claude Code en settings.json, sin tocar los demás hooks que haya.
 static class ClaudeHooks
 {
@@ -2970,7 +2992,7 @@ class MonitorForm : Form
                 break;
             case "wt":
                 var dirty = repos.FirstOrDefault(r => r.Changes > 0);
-                if (dirty != null) GitHubDesktop.OpenRepo(dirty.Path);
+                GitHubDesktop.OpenApp(dirty != null ? dirty.Path : null);
                 break;
             case "build":
                 var b = buildsRunning.Length > 0 ? buildsRunning[0] : buildsDone.FirstOrDefault();

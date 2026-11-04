@@ -9,7 +9,7 @@ indicadores que aparecen solo cuando hay algo que mostrar.
 | Compilaciones | Mientras corre MSBuild: repositorio, rama y tiempo; al terminar, si salió bien. | Carpeta del repositorio |
 | Claude | Sesiones de Claude Code y su estado (te pregunta, pide permiso, terminó, trabajando, error). Una sesión que terminó y ya abriste en la app de Claude deja de avisar, igual que el punto de la app. | La sesión más urgente en la app de Claude |
 | Jira | Tus tickets abiertos, agrupados y ordenados como elijas (ascendente o descendente). | La dirección configurada (o tus tickets) |
-| Repositorios | Repos y worktrees con cambios sin commit. | El repositorio en GitHub Desktop (o su carpeta, según Ajustes) |
+| Repositorios | Repos y worktrees con cambios sin commit. | Abre GitHub Desktop; en el panel, cada repo o worktree se abre en GitHub Desktop (o su carpeta, según Ajustes) |
 | Calendario | Siempre al final. Muestra el nombre y los minutos de la reunión en curso o de la próxima hora. | Unirse a la reunión |
 
 Doble clic o clic derecho en el widget abre **Ajustes**, donde cada persona configura lo suyo. Todo se aplica al momento.
