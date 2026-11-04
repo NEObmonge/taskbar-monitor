@@ -100,7 +100,7 @@ Para crear un cliente en otra organización:
 | `--hooks-install [archivo]` / `--hooks-uninstall [archivo]` | Conecta o desconecta Claude Code |
 | `--uninstall` | Desinstala: lo ejecuta Windows desde Aplicaciones instaladas |
 
-Los errores inesperados quedan anotados en `%LOCALAPPDATA%\TaskbarMonitor\errores.log` y la app sigue funcionando.
+La app lleva un registro en `%LOCALAPPDATA%\TaskbarMonitor\app.log`: arranque y cierre, suspensión y red, cuando Jira o el calendario fallan o se recuperan, inicio y cierre de sesión de Google, hooks de Claude Code y cualquier error inesperado (la app sigue funcionando). No guarda tokens ni contraseñas. Al pasar de 1 MB se guarda como `app.old.log`.
 
 ## Ícono
 

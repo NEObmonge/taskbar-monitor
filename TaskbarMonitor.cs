@@ -37,19 +37,34 @@ using WinTimer = System.Windows.Forms.Timer;
 // Nombre que muestra Windows (Administrador de tareas, aplicaciones de inicio).
 [assembly: System.Reflection.AssemblyTitle("TaskBar Monitor")]
 [assembly: System.Reflection.AssemblyProduct("TaskBar Monitor")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.1.0")]
 
 static class Program
 {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
 
-    public static void LogError(Exception ex)
+    // Registro en %LOCALAPPDATA%\TaskbarMonitor\app.log: errores y hechos importantes (arranque, conexiones, cambios
+    // de estado). Al pasar de 1 MB se guarda como app.old.log y se empieza uno nuevo. Nunca registra secretos.
+    static readonly object logLock = new object();
+
+    public static void Log(string message)
     {
-        try { File.AppendAllText(Path.Combine(Paths.Data, "errores.log"), DateTime.Now.ToString("s") + " " + ex + "\r\n\r\n"); }
-        catch { }
+        lock (logLock)
+            try
+            {
+                Directory.CreateDirectory(Paths.Data);
+                string file = Path.Combine(Paths.Data, "app.log");
+                if (File.Exists(file) && new FileInfo(file).Length > 1024 * 1024)
+                    File.Copy(file, Path.Combine(Paths.Data, "app.old.log"), true);
+                if (File.Exists(file) && new FileInfo(file).Length > 1024 * 1024) File.Delete(file);
+                File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + message + "\r\n");
+            }
+            catch { }
     }
+
+    public static void LogError(Exception ex) { Log("ERROR " + ex); }
 
     [STAThread]
     static void Main(string[] args)
@@ -89,6 +104,8 @@ static class Program
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) => LogError(e.Exception);
             Directory.CreateDirectory(Paths.Data);
+            Log("Inicio " + Application.ProductVersion + " desde " + Application.ExecutablePath);
+            Application.ApplicationExit += (s, e) => Log("Cierre");
             Application.Run(new MonitorForm());
         }
     }
@@ -609,6 +626,7 @@ static class Installer
                 if (p.Id != Process.GetCurrentProcess().Id) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
             Directory.CreateDirectory(InstallDir);
             File.Copy(exe, target, true);
+            Program.Log("Instalada desde " + exe);
             Process.Start(target);
             return true;
         }
@@ -623,7 +641,7 @@ static class Installer
         {
             k.SetValue("DisplayName", "TaskBar Monitor");
             k.SetValue("DisplayIcon", exe + ",0");
-            k.SetValue("DisplayVersion", "1.0.0");
+            k.SetValue("DisplayVersion", "1.0.1");
             k.SetValue("Publisher", "TaskBar Monitor");
             k.SetValue("InstallLocation", Path.GetDirectoryName(exe));
             k.SetValue("UninstallString", "\"" + exe + "\" --uninstall");
@@ -659,6 +677,7 @@ static class Installer
                 "Claude Code y los ajustes guardados en este equipo.", "TaskBar Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         string exe = Application.ExecutablePath, dir = Path.GetDirectoryName(exe);
+        Program.Log("Desinstalación");
         foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
             using (p)
                 if (p.Id != Process.GetCurrentProcess().Id) try { p.Kill(); p.WaitForExit(3000); } catch { }
@@ -771,7 +790,11 @@ static class ClaudeHooks
         string exe = Application.ExecutablePath.Replace('\\', '/');
         var ours = hooks.Keys.SelectMany(name => Json.List(hooks, name)).OfType<Dictionary<string, object>>()
             .SelectMany(e => Json.List(e, "hooks")).Where(IsOurs).OfType<Dictionary<string, object>>().ToList();
-        if (ours.Any(h => !string.Equals(Json.Str(h, "command"), exe, StringComparison.OrdinalIgnoreCase))) Install(file);
+        if (ours.Any(h => !string.Equals(Json.Str(h, "command"), exe, StringComparison.OrdinalIgnoreCase)))
+        {
+            Install(file);
+            Program.Log("Claude Code: hooks reparados para " + exe);
+        }
     }
 
     public static void Uninstall(string file)
@@ -780,6 +803,7 @@ static class ClaudeHooks
         var settings = Load(file);
         RemoveOurs(settings);
         Save(file, settings);
+        Program.Log("Claude Code: desconectado");
     }
 
     static bool IsOurs(object hook)
@@ -1152,6 +1176,7 @@ static class Google
             if (refresh == "") throw new Exception("Google no devolvió una sesión permanente");
             string email = EmailFromIdToken(Json.Str(token, "id_token"));
             Config.SetSecret("GoogleRefreshToken", refresh);
+            Program.Log("Google: sesión iniciada");
             Config.Set("GoogleEmail", email);
             cachedToken = Json.Str(token, "access_token");
             cachedUntil = DateTime.UtcNow.AddSeconds(Convert.ToInt32(token["expires_in"]) - 60);
@@ -1163,6 +1188,7 @@ static class Google
     public static void SignOut()
     {
         string refresh = Config.GetSecret("GoogleRefreshToken");
+        Program.Log("Google: sesión cerrada");
         Config.SetSecret("GoogleRefreshToken", "");
         Config.Set("GoogleEmail", "");
         cachedToken = null;
@@ -2710,6 +2736,7 @@ class MonitorForm : Form
     volatile BuildInfo[] buildsRunning = new BuildInfo[0], buildsDone = new BuildInfo[0];
     volatile bool refreshCalendar, refreshJira, refreshRepos, calendarConfigured;
     volatile string calendarError = "";
+    string lastCalendarDetail;
 
     public MonitorForm()
     {
@@ -2740,8 +2767,16 @@ class MonitorForm : Form
         hoverTimer.Start();
         new Thread(Worker) { IsBackground = true }.Start();
         // Al volver de suspensión o recuperar la red, Jira y el calendario se actualizan sin esperar su intervalo.
-        Microsoft.Win32.SystemEvents.PowerModeChanged += (s, e) => { if (e.Mode == Microsoft.Win32.PowerModes.Resume) refreshJira = refreshCalendar = true; };
-        System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += (s, e) => { if (e.IsAvailable) refreshJira = refreshCalendar = true; };
+        Microsoft.Win32.SystemEvents.PowerModeChanged += (s, e) =>
+        {
+            if (e.Mode == Microsoft.Win32.PowerModes.Suspend) Program.Log("Suspensión");
+            if (e.Mode == Microsoft.Win32.PowerModes.Resume) { Program.Log("Volvió de suspensión"); refreshJira = refreshCalendar = true; }
+        };
+        System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += (s, e) =>
+        {
+            Program.Log(e.IsAvailable ? "Red disponible" : "Sin red");
+            if (e.IsAvailable) refreshJira = refreshCalendar = true;
+        };
 
         var openRequest = new EventWaitHandle(false, EventResetMode.AutoReset, OpenSettingsEvent);
         new Thread(() =>
@@ -2990,13 +3025,35 @@ class MonitorForm : Form
                 Safe(() => sessions = ClaudeSession.LoadAll());
             }
             // Si la última vez falló (por ejemplo, al encender la PC todavía sin red), se reintenta cada 30 s.
-            if (t % 300 == 0 || refreshJira || (t % 30 == 0 && jira.Error != "")) { refreshJira = false; Safe(() => jira = LoadJira()); }
-            if (t % 600 == 0 || refreshCalendar || (t % 30 == 0 && calendarError != "")) { refreshCalendar = false; Safe(LoadCalendar); }
+            if (t % 300 == 0 || refreshJira || (t % 30 == 0 && jira.Error != ""))
+            {
+                refreshJira = false;
+                string before = jira.Error;
+                Safe(() => jira = LoadJira());
+                if (jira.Error != before) Program.Log(jira.Error != "" ? "Jira: " + jira.Error : "Jira: conectado (" + jira.Issues.Count + " tickets)");
+            }
+            if (t % 600 == 0 || refreshCalendar || (t % 30 == 0 && calendarError != ""))
+            {
+                refreshCalendar = false;
+                string before = calendarError;
+                Safe(LoadCalendar);
+                if (calendarError != before) Program.Log(calendarError != "" ? "Calendario: " + calendarError : "Calendario: conectado (" + meetings.Count + " eventos)");
+            }
             Thread.Sleep(1000);
         }
     }
 
-    static void Safe(Action a) { try { a(); } catch { } }
+    // Un error que se repite en cada vuelta se registra una sola vez, hasta que cambie.
+    static string lastSafeError;
+    static void Safe(Action a)
+    {
+        try { a(); }
+        catch (Exception ex)
+        {
+            string text = ex.GetType().Name + ": " + ex.Message;
+            if (text != lastSafeError) { lastSafeError = text; Program.LogError(ex); }
+        }
+    }
     #endregion
 
     #region Ubicación y dibujo
@@ -3769,11 +3826,14 @@ class MonitorForm : Form
         {
             meetings = google ? Google.Fetch() : Calendar.Fetch(url);
             calendarError = "";
+            lastCalendarDetail = null;
         }
         catch (Exception ex)
         {
             // Se conservan las reuniones que ya se tenían; el panel avisa que no se pudo actualizar.
             calendarError = ex.Message.Contains("venció") ? ex.Message : "No se pudo actualizar el calendario";
+            string detail = "Calendario, detalle: " + ex.GetType().Name + ": " + ex.Message;
+            if (detail != lastCalendarDetail) { lastCalendarDetail = detail; Program.Log(detail); }
         }
     }
 
