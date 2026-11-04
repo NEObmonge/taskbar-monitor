@@ -1568,6 +1568,8 @@ class PanelAction
     public Action Run;
     public bool Confirm;        // pide un segundo clic antes de ejecutar
     public bool Enabled = true; // deshabilitado se ve tenue y solo muestra su tooltip
+    public Func<bool> Busy;     // mientras devuelve true, el botón muestra un círculo de carga y no responde
+    public bool IsBusy { get { try { return Busy != null && Busy(); } catch { return false; } } }
 }
 
 // Glifos de Segoe Fluent Icons / Segoe MDL2 Assets.
@@ -1797,7 +1799,8 @@ class InfoPopup : Form
                         float rowRight = pad + inner + (buttons > 0 ? -buttons * 30 * S : 6 * S);
                         var row = new RectangleF(pad - 6 * S, y, rowRight - (pad - 6 * S), lh);
                         if (hoverId == l.RowAct.Id)
-                            using (var b = new SolidBrush(c(Color.FromArgb(16, fg)))) g.FillRectangle(b, row);
+                            using (var path = Native.RoundRect(row, 5 * S)) // mismo redondeo que los botones
+                            using (var b = new SolidBrush(c(Color.FromArgb(16, fg)))) g.FillPath(b, path);
                         hits.Add(new KeyValuePair<RectangleF, PanelAction>(row, l.RowAct));
                     }
                     float buttonRight = pad + inner;
@@ -1805,7 +1808,8 @@ class InfoPopup : Form
                     foreach (var act in new[] { l.Act, l.Act2 })
                     {
                         if (act == null || (l.Kind != PanelLine.K.Title && l.Kind != PanelLine.K.Row)) continue;
-                        bool confirming = confirmId == act.Id;
+                        bool busy = act.IsBusy;
+                        bool confirming = confirmId == act.Id || (busy && act.Confirm); // eliminar sigue en rojo mientras trabaja
                         bool hover = hoverId == act.Id && act.Enabled;
                         float bw = 26 * S, bh = 22 * S;
                         var br = new RectangleF(buttonRight - bw, y + (lh - bh) / 2, bw, bh);
@@ -1816,10 +1820,19 @@ class InfoPopup : Form
                             using (var b = new SolidBrush(c(fill))) g.FillPath(b, path);
                         }
                         Color iconColor = confirming ? Color.White : act.Enabled ? fg : Color.FromArgb(70, fg);
-                        using (var b = new SolidBrush(c(iconColor)))
-                            g.DrawString(confirming ? Icons.Confirm : act.Icon, iconFont, b, new RectangleF(br.X, br.Y + 1, br.Width, br.Height), center);
+                        if (busy)
+                        {
+                            // Círculo de carga, como el de Windows: un arco que gira.
+                            float d = 12 * S;
+                            var arc = new RectangleF(br.X + (br.Width - d) / 2, br.Y + (br.Height - d) / 2, d, d);
+                            using (var p = new Pen(c(iconColor), 1.5f * S) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                                g.DrawArc(p, arc, (Environment.TickCount / 2) % 360, 270);
+                        }
+                        else
+                            using (var b = new SolidBrush(c(iconColor)))
+                                g.DrawString(confirmId == act.Id ? Icons.Confirm : act.Icon, iconFont, b, new RectangleF(br.X, br.Y + 1, br.Width, br.Height), center);
                         hits.Add(new KeyValuePair<RectangleF, PanelAction>(br, act));
-                        if (hoverId == act.Id) { tipAnchor = br; tipText = confirming ? "Haz clic otra vez para confirmar" : act.Tip; }
+                        if (hoverId == act.Id && !busy) { tipAnchor = br; tipText = confirmId == act.Id ? "Haz clic otra vez para confirmar" : act.Tip; }
                         textRight = br.Left - 8 * S;
                     }
                     float avail = textRight - pad;
@@ -1945,6 +1958,7 @@ class InfoPopup : Form
             if (!h.Key.Contains(e.Location)) continue;
             var act = h.Value;
             if (!act.Enabled) break;
+            if (act.IsBusy) return; // ya está trabajando
             if (act.Confirm && confirmId != act.Id) { confirmId = act.Id; confirmUntil = Environment.TickCount + 3000; }
             else { confirmId = null; try { act.Run(); } catch { } }
             break;
@@ -2846,7 +2860,8 @@ class MonitorForm : Form
     volatile List<RepoInfo> repos = new List<RepoInfo>();
     volatile JiraInfo jira = new JiraInfo();
     volatile BuildInfo[] buildsRunning = new BuildInfo[0], buildsDone = new BuildInfo[0];
-    volatile bool refreshCalendar, refreshJira, refreshRepos, calendarConfigured;
+    volatile bool refreshCalendar, refreshJira, refreshRepos, calendarConfigured, loadingJira, loadingCalendar;
+    readonly HashSet<string> removingWorktrees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     volatile string calendarError = "";
     string lastCalendarDetail;
 
@@ -3141,14 +3156,18 @@ class MonitorForm : Form
             {
                 refreshJira = false;
                 string before = jira.Error;
+                loadingJira = true;
                 Safe(() => jira = LoadJira());
+                loadingJira = false;
                 if (jira.Error != before) Program.Log(jira.Error != "" ? "Jira: " + jira.Error : "Jira: conectado (" + jira.Issues.Count + " tickets)");
             }
             if (t % 600 == 0 || refreshCalendar || (t % 30 == 0 && calendarError != ""))
             {
                 refreshCalendar = false;
                 string before = calendarError;
+                loadingCalendar = true;
                 Safe(LoadCalendar);
+                loadingCalendar = false;
                 if (calendarError != before) Program.Log(calendarError != "" ? "Calendario: " + calendarError : "Calendario: conectado (" + meetings.Count + " eventos)");
             }
             Thread.Sleep(1000);
@@ -3664,13 +3683,15 @@ class MonitorForm : Form
                     lines.Add(PanelLine.Row(r.Name + (r.Branch != "" ? " · " + r.Branch : ""),
                         r.Changes == 0 ? "limpio" : r.Changes == 1 ? "1 cambio" : r.Changes + " cambios",
                         r.Changes > 0 ? Warn : (Color?)null)
-                        .With(new PanelAction { Id = "folder:" + r.Path, Icon = Icons.Folder, Tip = "Abrir carpeta", Run = () => Native.Open(repo.Path) },
-                              !r.IsWorktree ? null : new PanelAction
+                        // Eliminar va siempre a la derecha, al final de los botones.
+                        .With(!r.IsWorktree ? FolderAction(repo) : new PanelAction
                               {
                                   Id = "rmwt:" + r.Path, Icon = Icons.Delete, Confirm = true,
                                   Tip = r.Changes == 0 ? "Eliminar worktree" : "Eliminar worktree y sus " + (r.Changes == 1 ? "1 cambio" : r.Changes + " cambios") + " sin commit",
+                                  Busy = () => { lock (removingWorktrees) return removingWorktrees.Contains(repo.Path); },
                                   Run = () => RemoveWorktree(repo)
-                              })
+                              },
+                              r.IsWorktree ? FolderAction(repo) : null)
                         .OnClick(new PanelAction { Id = "repo:" + r.Path, Run = () => GitHubDesktop.OpenRepo(repo.Path) }));
                 }
                 break;
@@ -3685,11 +3706,8 @@ class MonitorForm : Form
         return new PanelAction
         {
             Id = "refresh:" + key, Icon = Icons.Refresh, Tip = "Actualizar ahora",
-            Run = () =>
-            {
-                if (key == "jira") refreshJira = true; else refreshCalendar = true;
-                Notice(key, "Actualizando…");
-            }
+            Busy = () => key == "jira" ? refreshJira || loadingJira : refreshCalendar || loadingCalendar,
+            Run = () => { if (key == "jira") refreshJira = true; else refreshCalendar = true; }
         };
     }
 
@@ -3739,11 +3757,16 @@ class MonitorForm : Form
             : "Detenidos " + stopped + " procesos de " + name + "; " + failed + " sin permiso");
     }
 
+    static PanelAction FolderAction(RepoInfo r)
+    {
+        return new PanelAction { Id = "folder:" + r.Path, Icon = Icons.Folder, Tip = "Abrir carpeta", Run = () => Native.Open(r.Path) };
+    }
+
     // Quita el worktree desde su repositorio principal (git no deja quitarlo desde adentro). Ya se confirmó en el
     // panel, así que también se descartan sus cambios sin commit. La rama no se borra.
     void RemoveWorktree(RepoInfo r)
     {
-        Notice("wt", "Eliminando " + r.Name + "…");
+        lock (removingWorktrees) if (!removingWorktrees.Add(r.Path)) return;
         new Thread(() =>
         {
             string error = "";
@@ -3764,8 +3787,9 @@ class MonitorForm : Form
             }
             catch (Exception ex) { error = ex.Message; }
             Program.Log(error == "" ? "Worktree eliminado: " + r.Path : "No se pudo eliminar el worktree " + r.Path + ": " + error);
-            Notice("wt", error == "" ? "Worktree eliminado: " + r.Name : "No se pudo eliminar " + r.Name + ": " + Fmt.Cut(error.Replace("fatal: ", ""), 120));
-            refreshRepos = true;
+            if (error != "") Notice("wt", "No se pudo eliminar " + r.Name + ": " + Fmt.Cut(error.Replace("fatal: ", ""), 120));
+            Safe(() => repos = LoadRepos()); // la línea desaparece en cuanto se elimina
+            lock (removingWorktrees) removingWorktrees.Remove(r.Path);
         }) { IsBackground = true }.Start();
     }
 
