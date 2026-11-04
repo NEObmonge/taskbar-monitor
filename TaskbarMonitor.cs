@@ -431,6 +431,7 @@ class ClaudeSession
 {
     public string Id, Title, State, Detail, Cwd;
     public DateTime Time; // UTC
+    public bool Seen; // terminó (o falló) y ya la abriste en la app de Claude: no se avisa con punto
 
     public bool NeedsYou { get { return State == "pregunta" || State == "permiso"; } }
 
@@ -451,7 +452,7 @@ class ClaudeSession
 
     public int Priority
     {
-        get { return NeedsYou ? 0 : State == "error" ? 1 : State == "terminó" ? 2 : 3; }
+        get { return NeedsYou ? 0 : Seen ? 3 : State == "error" ? 1 : State == "terminó" ? 2 : 3; }
     }
 
     public string Describe()
@@ -490,6 +491,7 @@ class ClaudeSession
                 };
                 if (s.State == "inicio") continue; // sesión abierta sin actividad todavía
                 if (s.Title == "") s.Title = s.Cwd != "" ? Path.GetFileName(s.Cwd.TrimEnd('\\', '/')) : "Sesión";
+                if (s.State == "terminó" || s.State == "error") s.Seen = ClaudeDesktop.Seen(s.Id);
                 list.Add(s);
             }
             catch { }
@@ -720,6 +722,42 @@ static class ClaudeDesktop
                 yield return Path.Combine(package, "LocalCache", "Roaming", "Claude", "claude-code-sessions");
     }
 
+    static readonly Dictionary<string, string> fileCache = new Dictionary<string, string>();
+
+    // El archivo de la app de escritorio que corresponde a una sesión de Claude Code (se recuerda para no buscarlo
+    // en cada vuelta).
+    static string FindFile(string cliSessionId)
+    {
+        string file;
+        lock (fileCache)
+            if (fileCache.TryGetValue(cliSessionId, out file) && File.Exists(file)) return file;
+        foreach (var folder in SessionFolders().Where(Directory.Exists))
+            foreach (var f in Directory.GetFiles(folder, "local_*.json", SearchOption.AllDirectories))
+                try
+                {
+                    if (!File.ReadAllText(f).Contains(cliSessionId)) continue;
+                    lock (fileCache) fileCache[cliSessionId] = f;
+                    return f;
+                }
+                catch { }
+        return null;
+    }
+
+    // Igual que el punto de la app de Claude: la sesión ya se vio si se abrió después de su último turno.
+    public static bool Seen(string cliSessionId)
+    {
+        try
+        {
+            string file = FindFile(cliSessionId);
+            if (file == null) return false;
+            var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+            double focused = Convert.ToDouble(d.ContainsKey("lastFocusedAt") ? d["lastFocusedAt"] : 0);
+            double turn = Convert.ToDouble(d.ContainsKey("lastTurnEdgeAt") ? d["lastTurnEdgeAt"] : 0);
+            return focused > 0 && focused >= turn;
+        }
+        catch { return false; }
+    }
+
     public static string FindLocalId(string cliSessionId)
     {
         var pattern = new Regex("\"cliSessionId\"\\s*:\\s*\"" + Regex.Escape(cliSessionId) + "\"");
@@ -728,6 +766,30 @@ static class ClaudeDesktop
                 try { if (pattern.IsMatch(File.ReadAllText(file))) return Path.GetFileNameWithoutExtension(file); }
                 catch { }
         return null;
+    }
+}
+
+// GitHub Desktop: con su enlace x-github-client://openLocalRepo/<carpeta> abre ese repositorio (o worktree) y lo
+// deja seleccionado; si todavía no lo tiene, ofrece agregarlo.
+static class GitHubDesktop
+{
+    public static bool Installed
+    {
+        get
+        {
+            try { using (var k = Registry.ClassesRoot.OpenSubKey(@"x-github-client\shell\open\command")) return k != null; }
+            catch { return false; }
+        }
+    }
+
+    public static readonly string[,] ClickOptions = { { "desktop", "GitHub Desktop" }, { "folder", "Carpeta" } };
+
+    // Abre el repositorio según lo elegido en Ajustes: GitHub Desktop (si está instalado) o el Explorador.
+    public static void OpenRepo(string path)
+    {
+        if (Config.Get("RepoClick", "desktop") == "desktop" && Installed)
+            Process.Start("x-github-client://openLocalRepo/" + Uri.EscapeDataString(path.Replace('\\', '/')));
+        else Native.Open(path);
     }
 }
 
@@ -2668,6 +2730,11 @@ class SettingsForm : Form
         };
         reposCard.Controls.Add(add);
         reposCard.Y += h;
+        reposCard.Separator();
+        Row(reposCard, "Al hacer clic en un repositorio, abrir", GitHubDesktop.Installed
+            ? "GitHub Desktop abre ese repositorio o worktree y lo deja seleccionado."
+            : "GitHub Desktop no está instalado en este equipo: se abre la carpeta.",
+            Select(GitHubDesktop.ClickOptions, "RepoClick", "desktop", false));
         reposCard.Finish();
         reposCard.ResumeLayout();
     }
@@ -2903,7 +2970,7 @@ class MonitorForm : Form
                 break;
             case "wt":
                 var dirty = repos.FirstOrDefault(r => r.Changes > 0);
-                if (dirty != null) Native.Open(dirty.Path);
+                if (dirty != null) GitHubDesktop.OpenRepo(dirty.Path);
                 break;
             case "build":
                 var b = buildsRunning.Length > 0 ? buildsRunning[0] : buildsDone.FirstOrDefault();
@@ -3300,8 +3367,8 @@ class MonitorForm : Form
                 bool needsYou = list.Any(s => s.NeedsYou);
                 DrawLogo(g, icon, a, "claude", fg);
                 if (needsYou) { badge = Clay; badgePulse = pulse; }
-                else if (list.Any(s => s.State == "error")) badge = High;
-                else if (list.Any(s => s.State == "terminó" && (DateTime.UtcNow - s.Time).TotalMinutes < 60)) badge = Good;
+                else if (list.Any(s => s.State == "error" && !s.Seen)) badge = High;
+                else if (list.Any(s => s.State == "terminó" && !s.Seen && (DateTime.UtcNow - s.Time).TotalMinutes < 60)) badge = Good;
                 break;
             case "jira":
                 DrawLogo(g, icon, a, "jira", fg);
@@ -3552,7 +3619,8 @@ class MonitorForm : Form
                     lines.Add(PanelLine.Row(r.Name + (r.Branch != "" ? " · " + r.Branch : ""),
                         r.Changes == 0 ? "limpio" : r.Changes == 1 ? "1 cambio" : r.Changes + " cambios",
                         r.Changes > 0 ? Warn : (Color?)null)
-                        .With(new PanelAction { Id = "repo:" + r.Path, Icon = Icons.Folder, Tip = "Abrir carpeta", Run = () => Native.Open(repo.Path) }));
+                        .With(new PanelAction { Id = "folder:" + r.Path, Icon = Icons.Folder, Tip = "Abrir carpeta", Run = () => Native.Open(repo.Path) })
+                        .OnClick(new PanelAction { Id = "repo:" + r.Path, Run = () => GitHubDesktop.OpenRepo(repo.Path) }));
                 }
                 break;
         }
@@ -3636,6 +3704,7 @@ class MonitorForm : Form
     static Color StateColor(ClaudeSession s)
     {
         if (s.NeedsYou) return Clay;
+        if (s.Seen) return Color.FromArgb(128, 128, 128); // ya la viste en Claude: sin color de aviso
         if (s.State == "error") return High;
         if (s.State == "terminó") return Good;
         return Blue;
