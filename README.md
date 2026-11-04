@@ -8,7 +8,7 @@ indicadores que aparecen solo cuando hay algo que mostrar.
 | CPU y RAM | Anillo con el porcentaje. Al pasar el mouse: gráfico de 60 s y procesos que más consumen, con botón para detenerlos. | Administrador de tareas |
 | Compilaciones | Mientras corre MSBuild: repositorio, rama y tiempo; al terminar, si salió bien. | Carpeta del repositorio |
 | Claude | Sesiones de Claude Code y su estado (te pregunta, pide permiso, terminó, trabajando, error). Una sesión que terminó y ya abriste en la app de Claude deja de avisar, igual que el punto de la app. | La sesión más urgente en la app de Claude |
-| Jira | Tus tickets abiertos, agrupados y ordenados como elijas (ascendente o descendente). | La dirección configurada (o tus tickets) |
+| Jira | Tus tickets abiertos. Desde la tarjeta se elige cómo agruparlos y ordenarlos; clic en un ticket lo abre. | La dirección configurada (o tus tickets) |
 | Repositorios | Repos y worktrees con cambios sin commit. | Abre GitHub Desktop; en el panel, cada repo o worktree se abre en GitHub Desktop (o su carpeta, según Ajustes) |
 | Calendario | Siempre al final. Muestra el nombre y los minutos de la reunión en curso o de la próxima hora. | Unirse a la reunión |
 
@@ -73,7 +73,7 @@ Todo queda en `%LOCALAPPDATA%\TaskbarMonitor\config.ini`. El token de Jira y la 
 - **Claude Code:** el interruptor "Conectar con Claude Code" agrega hooks en `~/.claude/settings.json` sin tocar los que ya existan. Los hooks ejecutan `TaskbarMonitor.exe --claude-hook`, que guarda el estado de cada sesión en `%LOCALAPPDATA%\TaskbarMonitor\claude`. Si la app se mueve de carpeta, los hooks se reparan solos al arrancar.
 - **Calendario:** cuenta de Google (ver abajo) o la dirección secreta iCal de Google Calendar.
 - **Jira (Cloud):** sitio (`tuempresa` o `tuempresa.atlassian.net`), correo y [token de API](https://id.atlassian.com/manage-profile/security/api-tokens).
-- **Repositorios:** una o más carpetas. Cada una puede ser un repositorio o contener varios.
+- **Repositorios:** la carpeta de cada repositorio (donde está `.git`). Sus worktrees aparecen solos, estén donde estén. También sirve una carpeta que contenga varios repositorios.
 
 Jira se actualiza cada 5 minutos y el calendario cada 10, o al instante con el botón de actualizar de su tarjeta.
 

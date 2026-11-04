@@ -743,13 +743,35 @@ static class ClaudeDesktop
         return null;
     }
 
-    // Igual que el punto de la app de Claude: la sesión ya se vio si se abrió después de su último turno.
+    static string primaryFile, primaryId;
+    static DateTime primaryWrite;
+
+    // La sesión que está abierta en la ventana de Claude (epitaxyPrefs → lastPrimaryCodeSession en su configuración).
+    static string OpenSessionId()
+    {
+        string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Claude-Data");
+        if (!Directory.Exists(data)) return null;
+        var files = Directory.GetDirectories(data).Select(p => Path.Combine(p, "claude_desktop_config.json")).Where(File.Exists)
+            .OrderByDescending(File.GetLastWriteTimeUtc).ToList();
+        if (files.Count == 0) return null;
+        var write = File.GetLastWriteTimeUtc(files[0]);
+        if (files[0] == primaryFile && write == primaryWrite) return primaryId;
+        var m = Regex.Match(File.ReadAllText(files[0]), "\"lastPrimaryCodeSession\"\\s*:\\s*\\{\\s*\"id\"\\s*:\\s*\"(local_[^\"]+)\"");
+        primaryFile = files[0];
+        primaryWrite = write;
+        primaryId = m.Success ? m.Groups[1].Value : null;
+        return primaryId;
+    }
+
+    // Igual que el punto de la app de Claude: la sesión ya se vio si es la que tienes abierta, o si la abriste
+    // después de su último turno.
     public static bool Seen(string cliSessionId)
     {
         try
         {
             string file = FindFile(cliSessionId);
             if (file == null) return false;
+            if (Path.GetFileNameWithoutExtension(file) == OpenSessionId()) return true;
             var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
             double focused = Convert.ToDouble(d.ContainsKey("lastFocusedAt") ? d["lastFocusedAt"] : 0);
             double turn = Convert.ToDouble(d.ContainsKey("lastTurnEdgeAt") ? d["lastTurnEdgeAt"] : 0);
@@ -1575,7 +1597,7 @@ class PanelAction
 // Glifos de Segoe Fluent Icons / Segoe MDL2 Assets.
 static class Icons
 {
-    public const string Delete = "\uE74D";
+    public const string Delete = "\uE74D", Sort = "\uE8CB";
     public const string Stop = "", Cancel = "", Open = "", Join = "",
                         Settings = "", Folder = "", Confirm = "",
                         Chat = "", List = "", Edit = "", Calendar = "\uE787", Refresh = "";
@@ -2357,19 +2379,12 @@ class SettingsForm : Form
             "Dirección que se abre al hacer clic en el ícono de Jira del taskbar, por ejemplo tu tablero. Si la dejas vacía, abre tus tickets abiertos.",
             Config.Get("JiraClickUrl", ""), false, null);
         clickUrl.Box.TextChanged += (o, e) => Config.Set("JiraClickUrl", clickUrl.Box.Text.Trim());
-        card.Separator();
-        Row(card, "Agrupar por", "Cómo se agrupan los tickets en la tarjeta de Jira.", Select(Jira.Groups, "JiraGroup", "status", false));
-        card.Separator();
-        Row(card, "Ordenar por", "Orden de los tickets dentro de cada grupo.", Select(Jira.Sorts, "JiraSort", "updated", true));
-        card.Separator();
-        Row(card, "Dirección", "Descendente: lo más reciente o importante primero. En \"Orden de atención\", ascendente sigue el orden del tablero.",
-            Select(Jira.Directions, "JiraSortDir", "desc", true));
         card.Finish();
         foreach (var f in new[] { jiraSite, jiraEmail, jiraToken }) f.Box.TextChanged += (o, e) => Restart(jiraDelay);
         jiraDelay.Tick += (o, e) => { jiraDelay.Stop(); ApplyJira(true); };
 
-        Section("Repositorios", "Cada carpeta puede ser un repositorio o contener varios. Se usan para avisar cambios sin commit " +
-            "y para saber en qué repositorio corre una compilación.");
+        Section("Repositorios", "Agrega la carpeta del repositorio (donde está .git); sus worktrees aparecen solos, estén donde estén. " +
+            "También sirve una carpeta que contenga varios repositorios. Se usan para avisar cambios sin commit y para saber en qué repositorio corre una compilación.");
         reposCard = NewCard();
         BuildRepos();
         // El relleno inferior de un FlowLayoutPanel con scroll no cuenta: este espacio evita que la última tarjeta quede cortada.
@@ -3432,7 +3447,7 @@ class MonitorForm : Form
                 DrawLogo(g, icon, a, "claude", fg);
                 if (needsYou) { badge = Clay; badgePulse = pulse; }
                 else if (list.Any(s => s.State == "error" && !s.Seen)) badge = High;
-                else if (list.Any(s => s.State == "terminó" && !s.Seen && (DateTime.UtcNow - s.Time).TotalMinutes < 60)) badge = Good;
+                else if (list.Any(s => s.State == "terminó" && !s.Seen && (DateTime.UtcNow - s.Time).TotalMinutes < 60)) badge = Blue;
                 break;
             case "jira":
                 DrawLogo(g, icon, a, "jira", fg);
@@ -3595,7 +3610,7 @@ class MonitorForm : Form
 
             case "claude":
                 var list = sessions;
-                lines.Add(PanelLine.Title(list.Count == 1 ? "1 sesión de Claude" : list.Count + " sesiones de Claude"));
+                lines.Add(PanelLine.Title("Claude"));
                 foreach (var s in list.Take(6))
                 {
                     // Clic en la sesión: se abre esa sesión en la app de Claude.
@@ -3645,8 +3660,11 @@ class MonitorForm : Form
                     lines.Add(PanelLine.Row("Revisa la conexión", "").With(new PanelAction { Id = "settings", Icon = Icons.Settings, Tip = "Abrir ajustes", Run = OpenSettings }));
                     break;
                 }
-                // Abrir Jira ya lo hace el clic en el ícono: la tarjeta solo lista los tickets, agrupados y ordenados según Ajustes.
-                lines.Add(PanelLine.Title(j.Issues.Count == 1 ? "1 ticket abierto" : j.Issues.Count + " tickets abiertos").With(RefreshAction(key)));
+                // Actualizar a la derecha y, a su lado, el menú para agrupar y ordenar.
+                lines.Add(PanelLine.Title("Jira").With(RefreshAction(key), new PanelAction
+                {
+                    Id = "jira-sort", Icon = Icons.Sort, Tip = "Agrupar y ordenar", Run = ShowJiraMenu
+                }));
                 string grouping = Config.Get("JiraGroup", "status");
                 Func<JiraIssue, string> groupOf = x => x.Status;
                 if (grouping == "project") groupOf = x => x.Project;
@@ -3666,10 +3684,7 @@ class MonitorForm : Form
                         var i = issue;
                         // Si no se agrupa por estado, el estado va como etiqueta.
                         lines.Add(PanelLine.Row(i.Key + "  " + i.Summary, grouping == "status" ? "" : i.Status, i.Category == "new" ? Blue : (Color?)null)
-                            .With(new PanelAction
-                            {
-                                Id = "jira:" + i.Key, Icon = Icons.Open, Tip = "Abrir en Jira", Run = () => Native.Open(j.Site + "/browse/" + i.Key)
-                            }));
+                            .OnClick(new PanelAction { Id = "jira:" + i.Key, Run = () => Native.Open(j.Site + "/browse/" + i.Key) }));
                     }
                 }
                 if (j.Issues.Count > shown) lines.Add(PanelLine.Muted("y " + (j.Issues.Count - shown) + " más"));
@@ -3701,6 +3716,30 @@ class MonitorForm : Form
     }
 
     // Pide al hilo de fondo que vuelva a consultar Jira o el calendario ya, sin esperar el próximo ciclo.
+    // Menú con las opciones de la tarjeta de Jira; cada cambio se guarda y vuelve a cargar los tickets.
+    void ShowJiraMenu()
+    {
+        var menu = new ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
+        Action<string, string[,], string, string, bool> section = (title, options, key, def, reload) =>
+        {
+            if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripLabel(title) { ForeColor = SystemColors.GrayText });
+            string current = Config.Get(key, def);
+            for (int i = 0; i < options.GetLength(0); i++)
+            {
+                string value = options[i, 0];
+                var item = new ToolStripMenuItem(options[i, 1]) { Checked = value == current };
+                item.Click += (o, e) => { Config.Set(key, value); if (reload) refreshJira = true; };
+                menu.Items.Add(item);
+            }
+        };
+        section("Agrupar por", Jira.Groups, "JiraGroup", "status", false);
+        section("Ordenar por", Jira.Sorts, "JiraSort", "updated", true);
+        section("Dirección", Jira.Directions, "JiraSortDir", "desc", true);
+        menu.Closed += (o, e) => BeginInvoke((Action)menu.Dispose);
+        menu.Show(Cursor.Position);
+    }
+
     PanelAction RefreshAction(string key)
     {
         return new PanelAction
@@ -3811,8 +3850,8 @@ class MonitorForm : Form
         if (s.NeedsYou) return Clay;
         if (s.Seen) return Color.FromArgb(128, 128, 128); // ya la viste en Claude: sin color de aviso
         if (s.State == "error") return High;
-        if (s.State == "terminó") return Good;
-        return Blue;
+        if (s.State == "terminó") return Blue;          // como el punto azul de la app de Claude
+        return Color.FromArgb(128, 128, 128);           // trabajando: gris, como en la app
     }
 
     static void OpenClaudeSession(string cliSessionId)
@@ -3963,27 +4002,35 @@ class MonitorForm : Form
         }
     }
 
-    // Cada carpeta configurada puede ser un repositorio o contener varios.
+    // Cada carpeta configurada puede ser un repositorio o contener varios. De cada repositorio se agregan también
+    // sus worktrees, estén donde estén (git los conoce: "git worktree list").
     static List<RepoInfo> LoadRepos()
     {
         var list = new List<RepoInfo>();
         var roots = Config.Get("ReposRoots", Config.Get("ReposRoot", "")).Split('|').Select(p => p.Trim()).Where(p => p != "" && Directory.Exists(p));
         foreach (var root in roots)
-            foreach (var dir in IsRepo(root) ? new[] { root } : Directory.GetDirectories(root).Where(IsRepo).ToArray())
-            {
-                if (list.Any(r => string.Equals(r.Path, dir, StringComparison.OrdinalIgnoreCase))) continue;
-                list.Add(new RepoInfo
+            foreach (var repo in IsRepo(root) ? new[] { root } : Directory.GetDirectories(root).Where(IsRepo).ToArray())
+                foreach (var dir in new[] { repo }.Concat(Worktrees(repo)))
                 {
-                    Name = Path.GetFileName(dir.TrimEnd('\\')),
-                    Path = dir,
-                    Branch = Git(dir, "branch --show-current").Trim(),
-                    Changes = Git(dir, "status --porcelain").Split('\n').Count(l => l.Trim() != ""),
-                    IsWorktree = File.Exists(Path.Combine(dir, ".git")) // en un worktree, .git es un archivo
-                });
-            }
+                    string full = Path.GetFullPath(dir).TrimEnd('\\');
+                    if (!Directory.Exists(full) || list.Any(r => string.Equals(r.Path, full, StringComparison.OrdinalIgnoreCase))) continue;
+                    list.Add(new RepoInfo
+                    {
+                        Name = Path.GetFileName(full),
+                        Path = full,
+                        Branch = Git(full, "branch --show-current").Trim(),
+                        Changes = Git(full, "status --porcelain").Split('\n').Count(l => l.Trim() != ""),
+                        IsWorktree = File.Exists(Path.Combine(full, ".git")) // en un worktree, .git es un archivo
+                    });
+                }
         return list;
     }
 
+    static IEnumerable<string> Worktrees(string repo)
+    {
+        return Git(repo, "worktree list --porcelain").Split('\n')
+            .Where(l => l.StartsWith("worktree ")).Select(l => l.Substring(9).Trim().Replace('/', '\\'));
+    }
     static bool IsRepo(string dir)
     {
         string git = Path.Combine(dir, ".git");
