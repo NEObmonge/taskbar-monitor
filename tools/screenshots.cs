@@ -150,11 +150,11 @@ static class Screenshots
     {
         return new List<Line>
         {
-            Title("4 sesiones de Claude"),
+            Title("Claude"),
             Row("Refactor de facturación", "Te pregunta", Clay), Wrap("¿Agrego pruebas para las notas de crédito?"),
             Row("Migración de reportes", "Pide permiso", Clay), Wrap("Bash · git push origin feature/reportes"),
-            Row("Revisión del PR 482", "Terminó", Good),
-            Row("Script de respaldo", "Trabajando", Blue)
+            Row("Revisión del PR 482", null, null),
+            Row("Script de respaldo", "Trabajando", Color.FromArgb(128, 128, 128))
         };
     }
 
@@ -162,16 +162,16 @@ static class Screenshots
     {
         return new List<Line>
         {
-            Title("6 tickets abiertos", GRefresh),
+            Title("Jira", GRefresh, "\uE8CB"),
             Header("Por hacer · 2"),
-            Row("APP-1042  Error al exportar facturas a PDF", null, null, GOpen),
-            Row("APP-1057  Validar el número de cliente en el formulario", null, null, GOpen),
+            Row("APP-1042  Error al exportar facturas a PDF", null, null),
+            Row("APP-1057  Validar el número de cliente en el formulario", null, null),
             Header("En curso · 3"),
-            Row("APP-0987  Nuevo reporte de cartera por vencer", null, null, GOpen),
-            Row("APP-1003  Integración con la pasarela de pagos", null, null, GOpen),
-            Row("APP-1021  Mejorar el tiempo de carga del tablero", null, null, GOpen),
+            Row("APP-0987  Nuevo reporte de cartera por vencer", null, null),
+            Row("APP-1003  Integración con la pasarela de pagos", null, null),
+            Row("APP-1021  Mejorar el tiempo de carga del tablero", null, null),
             Header("En revisión · 1"),
-            Row("APP-0954  Ajustes de accesibilidad en el login", null, null, GOpen)
+            Row("APP-0954  Ajustes de accesibilidad en el login", null, null)
         };
     }
 
@@ -179,7 +179,8 @@ static class Screenshots
     {
         return new List<Line>
         {
-            Title("Daily del equipo", GJoin, GRefresh),
+            Title("Calendario", GRefresh, "\uE76C", "\uE76B"),
+            Row("Daily del equipo", null, null, GJoin),
             Row("Horario", "10:30 – 10:45"), Row("Termina en", "9 min", Blue),
             Header("Resto del día"),
             Row("14:00  Revisión de sprint", "en 3 h 20 min", null, GJoin),

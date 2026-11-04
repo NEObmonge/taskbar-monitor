@@ -1619,78 +1619,9 @@ class PanelAction
     public Action Run;
     public bool Confirm;        // pide un segundo clic antes de ejecutar
     public bool Enabled = true; // deshabilitado se ve tenue y solo muestra su tooltip
+    public bool Pressed;        // botón de alternar activo (por ejemplo, las opciones de Jira abiertas)
     public Func<bool> Busy;     // mientras devuelve true, el botón muestra un círculo de carga y no responde
     public bool IsBusy { get { try { return Busy != null && Busy(); } catch { return false; } } }
-}
-
-// Menú contextual con el aspecto de Windows 11: esquinas redondeadas (las pone DWM), fondo liso, elementos con
-// hover redondeado, Segoe UI Variable y la marca de verificación de Segoe Fluent Icons.
-static class Fluent
-{
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
-
-    public static void Style(ContextMenuStrip menu, bool light, float s)
-    {
-        var r = new Renderer(light, s);
-        menu.Renderer = r;
-        menu.BackColor = r.Back;
-        menu.ForeColor = r.Text;
-        menu.Font = InfoPopup.PickFont(new[] { "Segoe UI Variable Text", "Segoe UI" }, 12f * s);
-        menu.Padding = new Padding(0, (int)(4 * s), 0, (int)(4 * s));
-        menu.DropShadowEnabled = true;
-        menu.Opening += (o, e) => { foreach (ToolStripItem i in menu.Items) { i.Padding = new Padding((int)(4 * s), (int)(5 * s), (int)(12 * s), (int)(5 * s)); } };
-        menu.HandleCreated += (o, e) => { int round = 2; DwmSetWindowAttribute(menu.Handle, 33, ref round, 4); }; // DWMWCP_ROUND
-    }
-
-    class Renderer : ToolStripRenderer
-    {
-        public readonly Color Back, Text, Muted, Hover, Line;
-        readonly float s;
-        readonly Font glyph;
-
-        public Renderer(bool light, float s)
-        {
-            this.s = s;
-            Back = light ? Color.FromArgb(249, 249, 249) : Color.FromArgb(44, 44, 44);
-            Text = light ? Color.FromArgb(26, 26, 26) : Color.White;
-            Muted = light ? Color.FromArgb(110, 110, 110) : Color.FromArgb(160, 160, 160);
-            Hover = light ? Color.FromArgb(14, 0, 0, 0) : Color.FromArgb(18, 255, 255, 255);
-            Line = light ? Color.FromArgb(20, 0, 0, 0) : Color.FromArgb(24, 255, 255, 255);
-            glyph = InfoPopup.PickFont(new[] { "Segoe Fluent Icons", "Segoe MDL2 Assets" }, 12f * s);
-        }
-
-        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(Back); }
-        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) { } // el borde lo pone Windows
-        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
-
-        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
-        {
-            if (!e.Item.Selected || !e.Item.Enabled) return;
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            var r = new RectangleF(4 * s, 1 * s, e.Item.Width - 8 * s, e.Item.Height - 2 * s);
-            using (var path = Native.RoundRect(r, 4 * s)) using (var b = new SolidBrush(Hover)) g.FillPath(b, path);
-        }
-
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
-        {
-            e.TextColor = e.Item is ToolStripLabel ? Muted : Text;
-            base.OnRenderItemText(e);
-        }
-
-        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
-        {
-            using (var b = new SolidBrush(Text))
-                e.Graphics.DrawString(Icons.Confirm, glyph, b, e.ImageRectangle,
-                    new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
-        }
-
-        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
-        {
-            float y = e.Item.Height / 2f;
-            using (var p = new Pen(Line, 1)) e.Graphics.DrawLine(p, 0, y, e.Item.Width, y);
-        }
-    }
 }
 
 // Glifos de Segoe Fluent Icons / Segoe MDL2 Assets.
@@ -1731,6 +1662,20 @@ class PanelLine
     public PanelLine With(PanelAction act) { Act = act; return this; }
     public PanelLine With(PanelAction act, PanelAction act2) { Act = act; Act2 = act2; return this; }
     public PanelLine OnClick(PanelAction act) { RowAct = act; return this; }
+
+    public PanelAction[] More = new PanelAction[0]; // más botones, a la izquierda de Act2
+    public string ButtonsLabel;                     // texto tenue justo a la izquierda de los botones (por ejemplo, el día)
+
+    // Botones de derecha a izquierda: el primero queda al borde.
+    public PanelLine Buttons(params PanelAction[] acts)
+    {
+        Act = acts.Length > 0 ? acts[0] : null;
+        Act2 = acts.Length > 1 ? acts[1] : null;
+        More = acts.Skip(2).ToArray();
+        return this;
+    }
+    public PanelLine Label(string text) { ButtonsLabel = text; return this; }
+    public IEnumerable<PanelAction> AllButtons { get { return new[] { Act, Act2 }.Concat(More).Where(a => a != null); } }
 }
 
 // Panel que aparece sobre el indicador. Se puede usar: el mouse puede entrar y presionar sus botones.
@@ -1916,7 +1861,7 @@ class InfoPopup : Form
                     {
                         // Las líneas de un mismo elemento comparten Id, así el fondo de hover las cubre juntas.
                         // Llega hasta antes de los botones: pasar sobre un botón no ilumina la línea.
-                        int buttons = (l.Act != null ? 1 : 0) + (l.Act2 != null ? 1 : 0);
+                        int buttons = l.AllButtons.Count();
                         float rowRight = pad + inner + (buttons > 0 ? -buttons * 30 * S : 6 * S);
                         var row = new RectangleF(pad - 6 * S, y, rowRight - (pad - 6 * S), lh);
                         if (hoverId == l.RowAct.Id)
@@ -1926,9 +1871,9 @@ class InfoPopup : Form
                     }
                     float buttonRight = pad + inner;
                     // Botones de tamaño fijo, de derecha a izquierda: confirmar o pasar el mouse nunca mueve lo de alrededor.
-                    foreach (var act in new[] { l.Act, l.Act2 })
+                    foreach (var act in l.AllButtons)
                     {
-                        if (act == null || (l.Kind != PanelLine.K.Title && l.Kind != PanelLine.K.Row)) continue;
+                        if (l.Kind != PanelLine.K.Title && l.Kind != PanelLine.K.Row) continue;
                         bool busy = act.IsBusy;
                         bool confirming = confirmId == act.Id || (busy && act.Confirm); // eliminar sigue en rojo mientras trabaja
                         bool hover = hoverId == act.Id && act.Enabled;
@@ -1937,7 +1882,7 @@ class InfoPopup : Form
                         buttonRight = br.Left - 4 * S;
                         using (var path = Native.RoundRect(br, 5 * S))
                         {
-                            Color fill = confirming ? danger : Color.FromArgb(!act.Enabled ? 8 : hover ? 42 : 16, fg);
+                            Color fill = confirming ? danger : Color.FromArgb(!act.Enabled ? 8 : hover ? 42 : act.Pressed ? 34 : 16, fg);
                             using (var b = new SolidBrush(c(fill))) g.FillPath(b, path);
                         }
                         Color iconColor = confirming ? Color.White : act.Enabled ? fg : Color.FromArgb(70, fg);
@@ -1955,6 +1900,13 @@ class InfoPopup : Form
                         hits.Add(new KeyValuePair<RectangleF, PanelAction>(br, act));
                         if (hoverId == act.Id && !busy) { tipAnchor = br; tipText = confirmId == act.Id ? "Haz clic otra vez para confirmar" : act.Tip; }
                         textRight = br.Left - 8 * S;
+                    }
+                    if (!string.IsNullOrEmpty(l.ButtonsLabel))
+                    {
+                        float lw = g.MeasureString(l.ButtonsLabel, bodyFont, PointF.Empty, StringFormat.GenericTypographic).Width + 4 * S;
+                        using (var b = new SolidBrush(c(muted)))
+                            g.DrawString(l.ButtonsLabel, bodyFont, b, new RectangleF(textRight - lw, y, lw, lh), right);
+                        textRight -= lw + 8 * S;
                     }
                     float avail = textRight - pad;
                     switch (l.Kind)
@@ -2977,7 +2929,7 @@ class MonitorForm : Form
     volatile bool refreshCalendar, refreshJira, refreshRepos, calendarConfigured, loadingJira, loadingCalendar;
     readonly HashSet<string> removingWorktrees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     volatile string calendarError = "";
-    bool menuOpen;
+    bool jiraOptions; // la tarjeta de Jira muestra sus opciones en vez de los tickets
     float timeCpu;
     volatile float cpuScale = 1, utility = -1;
     PerformanceCounter utilityCounter;
@@ -3166,7 +3118,7 @@ class MonitorForm : Form
     #region Ciclo principal
     void Tick()
     {
-        if (!popup.IsOpen) calDay = 0;
+        if (!popup.IsOpen) { calDay = 0; jiraOptions = false; }
         long idle, kernel, user;
         Native.GetSystemTimes(out idle, out kernel, out user);
         long total = (kernel - prevKernel) + (user - prevUser); // kernel incluye idle
@@ -3262,7 +3214,7 @@ class MonitorForm : Form
                 Frame();
             }
         }
-        else if (popup.Contains(p) || (Visible && Bounds.Contains(p)) || menuOpen) lastInsideTick = now; // con su menú abierto la tarjeta sigue
+        else if (popup.Contains(p) || (Visible && Bounds.Contains(p))) lastInsideTick = now;
         else if (popup.IsOpen && now - lastInsideTick > 350) { popup.Close(true); Frame(); }
     }
 
@@ -3729,7 +3681,7 @@ class MonitorForm : Form
                     // Clic en la sesión: se abre esa sesión en la app de Claude.
                     var session = s;
                     var open = new PanelAction { Id = "session:" + s.Id, Run = () => OpenClaudeSession(session.Id) };
-                    lines.Add(PanelLine.Row(s.Title, s.StateLabel, StateColor(s)).OnClick(open));
+                    lines.Add(PanelLine.Row(s.Title, s.State == "terminó" ? "" : s.StateLabel, StateColor(s)).OnClick(open)); // terminó no lleva etiqueta
                     if (s.Detail != "" && (s.NeedsYou || s.State == "error"))
                         lines.Add(PanelLine.Wrap(Fmt.Cut(s.Detail, 140), null).OnClick(open));
                 }
@@ -3742,26 +3694,29 @@ class MonitorForm : Form
                 var now = DateTime.Now;
                 // La tarjeta detallada solo cuando la reunión está en curso o empieza en 5 minutos o menos;
                 // antes de eso se ve la lista del día, como cuando falta más de una hora.
-                var m = current != null && (inProgress || (current.Start - now).TotalMinutes <= 5) ? current : null;
+                var m = current != null && calDay == 0 && (inProgress || (current.Start - now).TotalMinutes <= 5) ? current : null;
+                // Título con el día que se ve y, a la izquierda de actualizar, las flechas para moverse de día
+                // (una semana atrás, dos adelante).
+                var day = now.Date.AddDays(calDay);
+                string dayName = calDay == 0 ? "Hoy" : calDay == 1 ? "Mañana" : calDay == -1 ? "Ayer"
+                    : Fmt.Capital(day.ToString("ddd d MMM", new CultureInfo("es-ES")).Replace(".", ""));
+                lines.Add(PanelLine.Title("Calendario").Label(dayName).Buttons(
+                    RefreshAction(key),
+                    new PanelAction { Id = "day-next", Icon = Icons.Next, Tip = "Día siguiente", Enabled = calDay < 14, Run = () => calDay++ },
+                    new PanelAction { Id = "day-prev", Icon = Icons.Previous, Tip = "Día anterior", Enabled = calDay > -7, Run = () => calDay-- }));
+                if (calendarError != "") lines.Add(PanelLine.Muted(calendarError, High));
                 if (m != null)
                 {
-                    lines.Add(PanelLine.Title(m.Title).With(JoinAction(m), RefreshAction(key)));
+                    // La reunión en curso o que empieza en 5 minutos o menos, en detalle.
+                    lines.Add(PanelLine.Row(m.Title, "").With(JoinAction(m)));
                     lines.Add(PanelLine.Row("Horario", m.Start.ToString("HH:mm") + " – " + m.End.ToString("HH:mm")));
                     lines.Add(inProgress ? PanelLine.Row("Termina en", Fmt.Until(m.End - now), Blue)
                                          : PanelLine.Row("Empieza en", Fmt.Until(m.Start - now), m.Start - now <= TimeSpan.FromMinutes(5) ? Warn : (Color?)null));
                 }
-                else lines.Add(PanelLine.Title("Calendario").With(RefreshAction(key)));
-                if (calendarError != "") lines.Add(PanelLine.Muted(calendarError, High));
-                // Día que se está viendo, con botones para moverse (una semana atrás, dos adelante).
-                var day = now.Date.AddDays(calDay);
-                string dayName = calDay == 0 ? "Hoy" : calDay == 1 ? "Mañana" : calDay == -1 ? "Ayer"
-                    : Fmt.Capital(day.ToString("dddd d 'de' MMMM", new CultureInfo("es-ES")));
-                lines.Add(PanelLine.Row(m != null && calDay == 0 ? "Resto del día" : dayName, "").With(
-                    new PanelAction { Id = "day-next", Icon = Icons.Next, Tip = "Día siguiente", Enabled = calDay < 14, Run = () => calDay++ },
-                    new PanelAction { Id = "day-prev", Icon = Icons.Previous, Tip = "Día anterior", Enabled = calDay > -7, Run = () => calDay-- }));
                 var rest = meetings.Where(x => x != m && x.Start.Date == day && (calDay != 0 || x.End > now)).OrderBy(x => x.Start).ToList();
                 if (rest.Count > 0)
                 {
+                    if (m != null) lines.Add(PanelLine.Header("Resto del día"));
                     foreach (var x in rest.Take(8))
                         lines.Add(PanelLine.Row(x.Start.ToString("HH:mm") + "  " + x.Title,
                                 calDay != 0 ? x.End.ToString("HH:mm") : x.Start > now ? "en " + Fmt.Until(x.Start - now) : "en curso",
@@ -3781,10 +3736,12 @@ class MonitorForm : Form
                     break;
                 }
                 // Actualizar a la derecha y, a su lado, el menú para agrupar y ordenar.
-                lines.Add(PanelLine.Title("Jira").With(RefreshAction(key), new PanelAction
+                lines.Add(PanelLine.Title("Jira").Buttons(RefreshAction(key), new PanelAction
                 {
-                    Id = "jira-sort", Icon = Icons.Sort, Tip = "Agrupar y ordenar", Run = ShowJiraMenu
+                    Id = "jira-sort", Icon = Icons.Sort, Tip = jiraOptions ? "Volver a los tickets" : "Agrupar y ordenar",
+                    Pressed = jiraOptions, Run = () => jiraOptions = !jiraOptions
                 }));
+                if (jiraOptions) { JiraOptions(lines); break; }
                 string grouping = Config.Get("JiraGroup", "status");
                 Func<JiraIssue, string> groupOf = x => x.Status;
                 if (grouping == "project") groupOf = x => x.Project;
@@ -3836,32 +3793,29 @@ class MonitorForm : Form
     }
 
     // Pide al hilo de fondo que vuelva a consultar Jira o el calendario ya, sin esperar el próximo ciclo.
-    // Menú con las opciones de la tarjeta de Jira; cada cambio se guarda y vuelve a cargar los tickets.
-    void ShowJiraMenu()
+    // Opciones de la tarjeta de Jira, dentro de la misma tarjeta: se elige con un clic y se vuelve a los tickets.
+    void JiraOptions(List<PanelLine> lines)
     {
-        var menu = new ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
-        Fluent.Style(menu, lightTheme, scale);
         Action<string, string[,], string, string, bool> section = (title, options, key, def, reload) =>
         {
-            if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(new ToolStripLabel(title)); // el renderer le da el tono secundario
+            lines.Add(PanelLine.Header(title));
             string current = Config.Get(key, def);
             for (int i = 0; i < options.GetLength(0); i++)
             {
                 string value = options[i, 0];
-                var item = new ToolStripMenuItem(options[i, 1]) { Checked = value == current };
-                item.Click += (o, e) => { Config.Set(key, value); if (reload) refreshJira = true; };
-                menu.Items.Add(item);
+                bool selected = value == current;
+                lines.Add(PanelLine.Row(options[i, 1], selected ? "Actual" : "", selected ? Blue : (Color?)null)
+                    .OnClick(new PanelAction
+                    {
+                        Id = "opt:" + key + ":" + value,
+                        Run = () => { Config.Set(key, value); if (reload) refreshJira = true; jiraOptions = false; }
+                    }));
             }
         };
         section("Agrupar por", Jira.Groups, "JiraGroup", "status", false);
         section("Ordenar por", Jira.Sorts, "JiraSort", "updated", true);
         section("Dirección", Jira.Directions, "JiraSortDir", "desc", true);
-        menuOpen = true;
-        menu.Closed += (o, e) => { menuOpen = false; BeginInvoke((Action)menu.Dispose); };
-        menu.Show(Cursor.Position);
     }
-
     PanelAction RefreshAction(string key)
     {
         return new PanelAction
