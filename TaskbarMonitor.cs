@@ -1664,6 +1664,7 @@ class PanelLine
     public PanelLine OnClick(PanelAction act) { RowAct = act; return this; }
 
     public PanelAction[] More = new PanelAction[0]; // más botones, a la izquierda de Act2
+    public bool? Check;                             // fila de menú: con espacio para la marca, marcada si es true
     public string ButtonsLabel;                     // texto tenue justo a la izquierda de los botones (por ejemplo, el día)
 
     // Botones de derecha a izquierda: el primero queda al borde.
@@ -1794,7 +1795,7 @@ class InfoPopup : Form
     }
 
     // La tarjeta de Jira es más ancha para que se lean los títulos de los tickets.
-    float PanelWidth { get { return (Key == "jira" ? 480 : 320) * S; } }
+    float PanelWidth { get { return (Key == "jira" ? 480 : Key == "jira-menu" ? 220 : 320) * S; } }
     float Pad { get { return 14 * S; } }
 
     SizeF Measure(List<PanelLine> lines, out float[] heights)
@@ -1818,6 +1819,33 @@ class InfoPopup : Form
                 }
             }
         return new SizeF(PanelWidth, 2 * Pad + heights.Sum());
+    }
+
+    // Rectángulo en pantalla de un botón de la tarjeta (para abrir un menú debajo).
+    public Rectangle? ButtonRect(string id)
+    {
+        foreach (var h in hits)
+            if (h.Value.Id == id)
+                return new Rectangle(Left + (int)h.Key.X, Top + (int)h.Key.Y, (int)h.Key.Width, (int)h.Key.Height);
+        return null;
+    }
+
+    string snapshotPath;
+
+    // Guarda la tarjeta de un indicador como imagen, tal como se dibuja, sin mostrarla (para revisar el diseño).
+    public void Snapshot(string key, string path)
+    {
+        string before = Key;
+        Key = key;
+        var lines = Source(key);
+        Key = before;
+        if (lines == null || lines.Count == 0) return;
+        float[] heights;
+        Key = key;
+        var size = Measure(lines, out heights);
+        snapshotPath = path;
+        try { Render(lines, heights, new RectangleF(0, 0, size.Width, size.Height), 1); }
+        finally { snapshotPath = null; Key = before; }
     }
 
     void Render(List<PanelLine> lines, float[] heights, RectangleF rect, float contentAlpha)
@@ -1903,9 +1931,14 @@ class InfoPopup : Form
                     }
                     if (!string.IsNullOrEmpty(l.ButtonsLabel))
                     {
-                        float lw = g.MeasureString(l.ButtonsLabel, bodyFont, PointF.Empty, StringFormat.GenericTypographic).Width + 4 * S;
+                        // Medido y dibujado con el mismo formato tipográfico, para que no se recorte.
+                        var labelFmt = new StringFormat(StringFormat.GenericTypographic)
+                        {
+                            Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap
+                        };
+                        float lw = g.MeasureString(l.ButtonsLabel, bodyFont, PointF.Empty, labelFmt).Width + 2 * S;
                         using (var b = new SolidBrush(c(muted)))
-                            g.DrawString(l.ButtonsLabel, bodyFont, b, new RectangleF(textRight - lw, y, lw, lh), right);
+                            g.DrawString(l.ButtonsLabel, bodyFont, b, new RectangleF(textRight - lw, y, lw, lh), labelFmt);
                         textRight -= lw + 8 * S;
                     }
                     float avail = textRight - pad;
@@ -1944,7 +1977,15 @@ class InfoPopup : Form
                                     g.DrawString(l.Right, pillFont, b, new RectangleF(pr.X + 5 * S, pr.Y + 0.5f * S, pr.Width - 10 * S, pr.Height), pillFmt);
                             }
                             using (var b = new SolidBrush(c(l.LeftColor ?? fg)))
-                                g.DrawString(l.Left, bodyFont, b, new RectangleF(pad, y, avail - rw - 8 * S, lh), ellipsis);
+                            {
+                                float lx = pad;
+                                if (l.Check.HasValue)
+                                {
+                                    if (l.Check.Value) g.DrawString(Icons.Confirm, iconFont, b, new RectangleF(pad - 2 * S, y + 1, 18 * S, lh), center);
+                                    lx += 24 * S;
+                                }
+                                g.DrawString(l.Left, bodyFont, b, new RectangleF(lx, y, avail - rw - 8 * S - (lx - pad), lh), ellipsis);
+                            }
                             break;
                         case PanelLine.K.Spark:
                             DrawSpark(g, l.Data, l.Phase, l.Lo, l.Hi, new RectangleF(pad, y + 4 * S, inner, 36 * S), c(muted));
@@ -1964,6 +2005,7 @@ class InfoPopup : Form
                 }
             }
 
+            if (snapshotPath != null) { bmp.Save(snapshotPath); return; }
             int x = (int)Math.Round(rect.X), top = (int)Math.Round(rect.Y);
             Bounds = new Rectangle(x, top, w, h);
             Native.ApplyBitmap(Handle, bmp, x, top, (byte)(255 * Anim.Clamp(alpha)));
@@ -2929,7 +2971,7 @@ class MonitorForm : Form
     volatile bool refreshCalendar, refreshJira, refreshRepos, calendarConfigured, loadingJira, loadingCalendar;
     readonly HashSet<string> removingWorktrees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     volatile string calendarError = "";
-    bool jiraOptions; // la tarjeta de Jira muestra sus opciones en vez de los tickets
+    readonly InfoPopup menu = new InfoPopup(); // menú desplegable de una tarjeta
     float timeCpu;
     volatile float cpuScale = 1, utility = -1;
     PerformanceCounter utilityCounter;
@@ -2952,6 +2994,7 @@ class MonitorForm : Form
         foreach (var k in Order) { presence[k] = k == "cpu" || k == "ram" ? 1 : 0; highlight[k] = 0; }
         popup.S = scale;
         popup.Source = Panel;
+        menu.Source = k => JiraMenu();
         RegisterStartup();
         Safe(Installer.Register); // aparece en Inicio y en Aplicaciones instaladas
         Safe(() => ClaudeHooks.Repair(ClaudeHooks.SettingsPath));
@@ -2976,6 +3019,26 @@ class MonitorForm : Form
             Program.Log(e.IsAvailable ? "Red disponible" : "Sin red");
             if (e.IsAvailable) refreshJira = refreshCalendar = true;
         };
+
+        // Pedido de captura de una tarjeta: snapshot.txt con "indicador|archivo.png" y el evento con nombre.
+        var snapRequest = new EventWaitHandle(false, EventResetMode.AutoReset, "TaskbarMonitor_Snapshot");
+        new Thread(() =>
+        {
+            while (true)
+            {
+                snapRequest.WaitOne();
+                try
+                {
+                    var parts = File.ReadAllText(Path.Combine(Paths.Data, "snapshot.txt")).Trim().Split('|');
+                    BeginInvoke((Action)(() => Safe(() =>
+                    {
+                        menu.S = scale; menu.Light = lightTheme;
+                        (parts[0] == "jira-menu" ? menu : popup).Snapshot(parts[0], parts[1]);
+                    })));
+                }
+                catch { }
+            }
+        }) { IsBackground = true }.Start();
 
         var openRequest = new EventWaitHandle(false, EventResetMode.AutoReset, OpenSettingsEvent);
         new Thread(() =>
@@ -3118,7 +3181,8 @@ class MonitorForm : Form
     #region Ciclo principal
     void Tick()
     {
-        if (!popup.IsOpen) { calDay = 0; jiraOptions = false; }
+        if (!popup.IsOpen) calDay = 0;
+        if (menu.IsOpen && popup.Key != "jira") menu.Close(false);
         long idle, kernel, user;
         Native.GetSystemTimes(out idle, out kernel, out user);
         long total = (kernel - prevKernel) + (user - prevUser); // kernel incluye idle
@@ -3191,6 +3255,7 @@ class MonitorForm : Form
                 var anchor = AnchorFor(popup.Key);
                 if (anchor.HasValue) popup.AnchorRect = anchor.Value;
                 popup.Frame();
+                if (menu.Visible) menu.Frame(); // después de la tarjeta, para quedar encima
             }
         }
         animTimer.Enabled = Visible && (moving || popup.Visible || hotSeconds >= 30 || buildsRunning.Length > 0 || sessions.Any(s => s.NeedsYou));
@@ -3214,8 +3279,8 @@ class MonitorForm : Form
                 Frame();
             }
         }
-        else if (popup.Contains(p) || (Visible && Bounds.Contains(p))) lastInsideTick = now;
-        else if (popup.IsOpen && now - lastInsideTick > 350) { popup.Close(true); Frame(); }
+        else if (popup.Contains(p) || menu.Contains(p) || (Visible && Bounds.Contains(p))) lastInsideTick = now;
+        else if (popup.IsOpen && now - lastInsideTick > 350) { popup.Close(true); menu.Close(false); Frame(); }
     }
 
     void Worker()
@@ -3738,10 +3803,8 @@ class MonitorForm : Form
                 // Actualizar a la derecha y, a su lado, el menú para agrupar y ordenar.
                 lines.Add(PanelLine.Title("Jira").Buttons(RefreshAction(key), new PanelAction
                 {
-                    Id = "jira-sort", Icon = Icons.Sort, Tip = jiraOptions ? "Volver a los tickets" : "Agrupar y ordenar",
-                    Pressed = jiraOptions, Run = () => jiraOptions = !jiraOptions
+                    Id = "jira-sort", Icon = Icons.Sort, Tip = "Agrupar y ordenar", Pressed = menu.IsOpen, Run = ToggleJiraMenu
                 }));
-                if (jiraOptions) { JiraOptions(lines); break; }
                 string grouping = Config.Get("JiraGroup", "status");
                 Func<JiraIssue, string> groupOf = x => x.Status;
                 if (grouping == "project") groupOf = x => x.Project;
@@ -3793,9 +3856,21 @@ class MonitorForm : Form
     }
 
     // Pide al hilo de fondo que vuelva a consultar Jira o el calendario ya, sin esperar el próximo ciclo.
-    // Opciones de la tarjeta de Jira, dentro de la misma tarjeta: se elige con un clic y se vuelve a los tickets.
-    void JiraOptions(List<PanelLine> lines)
+    // Menú desplegable de la tarjeta de Jira, debajo de su botón y con el mismo estilo que las tarjetas.
+    void ToggleJiraMenu()
     {
+        if (menu.IsOpen) { menu.Close(false); return; }
+        var button = popup.ButtonRect("jira-sort");
+        if (!button.HasValue) return;
+        menu.S = scale;
+        menu.Light = lightTheme;
+        // Alineado al borde derecho del botón, justo debajo.
+        menu.OpenFor("jira-menu", new Rectangle(button.Value.Right - (int)(220 * scale), button.Value.Top, (int)(220 * scale), button.Value.Height), Native.ABE_TOP);
+    }
+
+    List<PanelLine> JiraMenu()
+    {
+        var lines = new List<PanelLine>();
         Action<string, string[,], string, string, bool> section = (title, options, key, def, reload) =>
         {
             lines.Add(PanelLine.Header(title));
@@ -3803,18 +3878,19 @@ class MonitorForm : Form
             for (int i = 0; i < options.GetLength(0); i++)
             {
                 string value = options[i, 0];
-                bool selected = value == current;
-                lines.Add(PanelLine.Row(options[i, 1], selected ? "Actual" : "", selected ? Blue : (Color?)null)
-                    .OnClick(new PanelAction
-                    {
-                        Id = "opt:" + key + ":" + value,
-                        Run = () => { Config.Set(key, value); if (reload) refreshJira = true; jiraOptions = false; }
-                    }));
+                var row = PanelLine.Row(options[i, 1], "").OnClick(new PanelAction
+                {
+                    Id = "opt:" + key + ":" + value,
+                    Run = () => { Config.Set(key, value); if (reload) refreshJira = true; menu.Close(false); }
+                });
+                row.Check = value == current;
+                lines.Add(row);
             }
         };
         section("Agrupar por", Jira.Groups, "JiraGroup", "status", false);
         section("Ordenar por", Jira.Sorts, "JiraSort", "updated", true);
         section("Dirección", Jira.Directions, "JiraSortDir", "desc", true);
+        return lines;
     }
     PanelAction RefreshAction(string key)
     {
