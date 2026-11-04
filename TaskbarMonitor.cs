@@ -1485,7 +1485,7 @@ static class Google
 #endregion
 
 #region Jira
-class JiraIssue { public string Key, Summary, Status, Category, Project, Priority; }
+class JiraIssue { public string Key, Summary, Status, Category, Project, Priority; public double? Attention; }
 
 class JiraInfo
 {
@@ -1502,7 +1502,8 @@ static class Jira
     public static readonly string[,] Sorts =
     {
         { "updated", "Fecha de actualización", "updated" }, { "priority", "Prioridad", "priority" },
-        { "rank", "Orden de atención", "rank" }, // el orden en que están priorizados en el tablero o backlog
+        // El campo "Orden de atención" del sitio si existe; si no, el orden del tablero o backlog (Rank).
+        { "rank", "Orden de atención", "rank" },
         { "created", "Fecha de creación", "created" }, { "key", "Clave", "key" }
     };
 
@@ -1513,10 +1514,31 @@ static class Jira
         { "status", "Estado" }, { "project", "Proyecto" }, { "priority", "Prioridad" }, { "none", "Sin agrupar" }
     };
 
+    static string attentionSite, attentionField; // id del campo "Orden de atención" (customfield_N) del sitio, o ""
+
+    // Busca una vez por sitio el campo personalizado "Orden de atención".
+    static string AttentionField(string site, string email, string token)
+    {
+        if (attentionSite == site && attentionField != null) return attentionField;
+        string found = "";
+        try
+        {
+            var list = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<List<Dictionary<string, object>>>(
+                Call(site, email, token, "GET", "/rest/api/3/field", null));
+            var f = list.FirstOrDefault(x => string.Equals(Json.Str(x, "name").Trim(), "Orden de atención", StringComparison.OrdinalIgnoreCase));
+            if (f != null) found = Json.Str(f, "id");
+        }
+        catch { return ""; } // se vuelve a intentar en la próxima carga
+        attentionSite = site;
+        attentionField = found;
+        return found;
+    }
+
     public static string Jql(string sort)
     {
         string field = "updated";
         for (int i = 0; i < Sorts.GetLength(0); i++) if (Sorts[i, 0] == sort) field = Sorts[i, 2];
+        if (sort == "rank" && !string.IsNullOrEmpty(attentionField)) field = "cf[" + attentionField.Replace("customfield_", "") + "]";
         string dir = Config.Get("JiraSortDir", "desc") == "asc" ? "ASC" : "DESC";
         return "assignee = currentUser() AND statusCategory != Done ORDER BY " + field + " " + dir + (field == "updated" ? "" : ", updated DESC");
     }
@@ -1542,9 +1564,12 @@ static class Jira
         try
         {
             var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            string attention = sort == "rank" ? AttentionField(site, email, token) : "";
+            var fieldNames = new List<string> { "summary", "status", "project", "priority" };
+            if (attention != "") fieldNames.Add(attention);
             string body = js.Serialize(new Dictionary<string, object>
             {
-                { "jql", Jql(sort) }, { "fields", new[] { "summary", "status", "project", "priority" } }, { "maxResults", 100 }
+                { "jql", Jql(sort) }, { "fields", fieldNames }, { "maxResults", 100 }
             });
             var d = js.Deserialize<Dictionary<string, object>>(Call(site, email, token, "POST", "/rest/api/3/search/jql", body));
             foreach (var i in Json.List(d, "issues").OfType<Dictionary<string, object>>())
@@ -1558,9 +1583,13 @@ static class Jira
                     Status = Json.Str(status, "name"),
                     Category = Json.Str(Json.Obj(status, "statusCategory"), "key"),
                     Project = Json.Str(Json.Obj(fields, "project"), "name"),
-                    Priority = Json.Str(Json.Obj(fields, "priority"), "name")
+                    Priority = Json.Str(Json.Obj(fields, "priority"), "name"),
+                    Attention = attention != "" && fields.ContainsKey(attention) && fields[attention] != null
+                        ? Convert.ToDouble(fields[attention], CultureInfo.InvariantCulture) : (double?)null
                 });
             }
+            // Los tickets sin orden de atención van siempre al final (Jira los pone primero en orden descendente).
+            if (attention != "") info.Issues = info.Issues.Where(x => x.Attention.HasValue).Concat(info.Issues.Where(x => !x.Attention.HasValue)).ToList();
         }
         catch (Exception ex) { info.Error = Describe(ex); }
         return info;
