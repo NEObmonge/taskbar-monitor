@@ -3919,7 +3919,14 @@ class MonitorForm : Form
                 var row = PanelLine.Row(options[i, 1], "").OnClick(new PanelAction
                 {
                     Id = "opt:" + key + ":" + value,
-                    Run = () => { Config.Set(key, value); if (reload) refreshJira = true; menu.Close(false); }
+                    Run = () =>
+                    {
+                        Config.Set(key, value);
+                        // "Orden de atención": del número menor al mayor (negativos primero); se puede invertir con Dirección.
+                        if (key == "JiraSort" && value == "rank") Config.Set("JiraSortDir", "asc");
+                        if (reload) refreshJira = true;
+                        menu.Close(false);
+                    }
                 });
                 row.Check = value == current;
                 lines.Add(row);
