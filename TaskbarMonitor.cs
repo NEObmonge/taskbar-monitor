@@ -2739,6 +2739,9 @@ class MonitorForm : Form
         timer.Start();
         hoverTimer.Start();
         new Thread(Worker) { IsBackground = true }.Start();
+        // Al volver de suspensión o recuperar la red, Jira y el calendario se actualizan sin esperar su intervalo.
+        Microsoft.Win32.SystemEvents.PowerModeChanged += (s, e) => { if (e.Mode == Microsoft.Win32.PowerModes.Resume) refreshJira = refreshCalendar = true; };
+        System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += (s, e) => { if (e.IsAvailable) refreshJira = refreshCalendar = true; };
 
         var openRequest = new EventWaitHandle(false, EventResetMode.AutoReset, OpenSettingsEvent);
         new Thread(() =>
@@ -2986,8 +2989,9 @@ class MonitorForm : Form
                 Safe(CheckBuilds);
                 Safe(() => sessions = ClaudeSession.LoadAll());
             }
-            if (t % 300 == 0 || refreshJira) { refreshJira = false; Safe(() => jira = LoadJira()); }
-            if (t % 600 == 0 || refreshCalendar) { refreshCalendar = false; Safe(LoadCalendar); }
+            // Si la última vez falló (por ejemplo, al encender la PC todavía sin red), se reintenta cada 30 s.
+            if (t % 300 == 0 || refreshJira || (t % 30 == 0 && jira.Error != "")) { refreshJira = false; Safe(() => jira = LoadJira()); }
+            if (t % 600 == 0 || refreshCalendar || (t % 30 == 0 && calendarError != "")) { refreshCalendar = false; Safe(LoadCalendar); }
             Thread.Sleep(1000);
         }
     }
