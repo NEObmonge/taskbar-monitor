@@ -2607,8 +2607,9 @@ class SettingsForm : Form
         Row(card, "Importar ajustes", "Aplica las preferencias de un archivo exportado. Tus tokens y sesiones no cambian.", Link("Importar…", ImportSettings));
         card.Separator();
         var version = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = cardFill, Margin = new Padding(0) };
+        FillVersion(version); // antes de la fila: así se ubica con su tamaño real
         Row(card, "Versión " + Updater.CurrentText, "La app revisa si hay una versión nueva al abrir y cada 6 horas; si la hay, aparece un ícono en el taskbar para actualizar.", version);
-        FillVersion(version);
+        versionCard = card;
         card.Finish();
         // El relleno inferior de un FlowLayoutPanel con scroll no cuenta: este espacio evita que la última tarjeta quede cortada.
         flow.Controls.Add(new Panel { Size = new Size(1, S(28)), BackColor = page, Margin = new Padding(0) });
@@ -2871,6 +2872,18 @@ class SettingsForm : Form
         }, (ok, text) => { if (v == calVersion) SetStatus(calStatus, (ok ? "● " : "") + text, ok ? good : bad); });
     }
 
+    Card versionCard;
+
+    // Al cambiar el texto o el botón, vuelve a pegarlo al borde derecho de la tarjeta, centrado en su fila.
+    void AlignVersion(FlowLayoutPanel panel)
+    {
+        if (versionCard == null) return;
+        var size = panel.PreferredSize;
+        int center = panel.Top + panel.Height / 2;
+        panel.Size = size;
+        panel.Location = new Point(versionCard.Width - versionCard.Pad - size.Width, center - size.Height / 2);
+    }
+
     void FillVersion(FlowLayoutPanel panel)
     {
         foreach (Control c in panel.Controls.Cast<Control>().ToList()) c.Dispose();
@@ -2890,14 +2903,18 @@ class SettingsForm : Form
             check.Click += (o, e) =>
             {
                 check.Text = "Buscando…";
+                AlignVersion(panel);
                 Background(() => { Updater.Check(); return ""; }, (ok, text) =>
                 {
-                    if (!ok) { check.Text = "No se pudo revisar"; return; }
-                    if (Updater.Available) FillVersion(panel); else check.Text = "Estás al día";
+                    if (!ok) check.Text = "No se pudo revisar";
+                    else if (Updater.Available) FillVersion(panel);
+                    else check.Text = "Estás al día";
+                    AlignVersion(panel);
                 });
             };
             panel.Controls.Add(check);
         }
+        AlignVersion(panel);
     }
 
     void ExportSettings()
