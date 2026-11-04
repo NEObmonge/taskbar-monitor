@@ -1,5 +1,5 @@
 // Genera las capturas del README (docs/screenshots) con datos de ejemplo y el mismo estilo que dibuja la app.
-// Uso: compilar con csc y ejecutar con la carpeta de salida.
+// Uso: compilar con csc junto con ..\Logos.cs y ejecutar con la carpeta de salida.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -56,9 +56,9 @@ static class Screenshots
             Ring(g, x, top, 76, "76", Warn, fg); x += 34 * S;
             using (var p = new Pen(Color.FromArgb(46, fg), S)) g.DrawLine(p, x + 4.5f * S, h * 0.3f, x + 4.5f * S, h * 0.7f);
             x += 9 * S;
-            Glyph(g, x, top, GChat, fg, Clay, bg); x += 36 * S;
-            Glyph(g, x, top, GList, fg, Blue, bg); x += 36 * S;
-            Glyph(g, x, top, GEdit, fg, Warn, bg); x += 36 * S;
+            Logo(g, x, top, "claude", fg, Clay, bg); x += 36 * S;
+            Logo(g, x, top, "jira", fg, Blue, bg); x += 36 * S;
+            Logo(g, x, top, "git", fg, Warn, bg); x += 36 * S;
             // Calendario con hover, como cuando se pasa el mouse.
             string label = "Daily NEO · 8 min";
             float lw;
@@ -91,6 +91,20 @@ static class Screenshots
     {
         var icon = new RectangleF(x + 10 * S, top + 12 * S, 16 * S, 16 * S);
         DrawGlyph(g, icon, glyph, fg);
+        float d = 8 * S, ring = 1.5f * S, cx = icon.Right - S, cy = icon.Bottom - S;
+        using (var b = new SolidBrush(bg)) g.FillEllipse(b, cx - d / 2 - ring, cy - d / 2 - ring, d + 2 * ring, d + 2 * ring);
+        using (var b = new SolidBrush(badge)) g.FillEllipse(b, cx - d / 2, cy - d / 2, d, d);
+    }
+
+    static void Logo(Graphics g, float x, float top, string key, Color fg, Color badge, Color bg)
+    {
+        var icon = new RectangleF(x + 10 * S, top + 12 * S, 16 * S, 16 * S);
+        Logos.Draw(g, key, icon, fg, 1f * S);
+        Badge(g, icon, badge, bg);
+    }
+
+    static void Badge(Graphics g, RectangleF icon, Color badge, Color bg)
+    {
         float d = 8 * S, ring = 1.5f * S, cx = icon.Right - S, cy = icon.Bottom - S;
         using (var b = new SolidBrush(bg)) g.FillEllipse(b, cx - d / 2 - ring, cy - d / 2 - ring, d + 2 * ring, d + 2 * ring);
         using (var b = new SolidBrush(badge)) g.FillEllipse(b, cx - d / 2, cy - d / 2, d, d);

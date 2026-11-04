@@ -16,7 +16,7 @@ $extra = @()
 $oauth = Join-Path $root 'google-oauth.json'
 if (Test-Path $oauth) { $extra += "/resource:$oauth,google-oauth.json"; Write-Host 'Incluye el cliente de Google' }
 & $csc /nologo /target:winexe /codepage:65001 /optimize "/win32icon:$(Join-Path $root 'app.ico')" "/out:$exe" `
-    /r:System.Management.dll /r:System.Web.Extensions.dll /r:System.Security.dll @extra (Join-Path $root 'TaskbarMonitor.cs')
+    /r:System.Management.dll /r:System.Web.Extensions.dll /r:System.Security.dll @extra (Join-Path $root 'TaskbarMonitor.cs') (Join-Path $root 'Logos.cs')
 if ($LASTEXITCODE -ne 0) { throw 'La compilación falló' }
 Write-Host "Compilado: $exe"
 

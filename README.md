@@ -113,3 +113,8 @@ La app lleva un registro en `%LOCALAPPDATA%\TaskbarMonitor\app.log`: arranque y 
 - Con la dirección iCal, los eventos en zonas horarias poco comunes pueden verse corridos; con la cuenta de Google no pasa.
 - Abrir una sesión concreta de Claude depende del enlace `claude://code/continue` de la app de escritorio.
 - La interfaz está en español.
+
+## Créditos
+
+Los logos de Claude y Jira en la barra son de [Arcticons](https://github.com/Arcticons-Team/Arcticons) (CC BY-SA 4.0); el ícono de repositorios es de [Tabler Icons](https://tabler.io/icons) (MIT). Las marcas pertenecen a sus dueños.
+

@@ -3298,18 +3298,18 @@ class MonitorForm : Form
             case "claude":
                 var list = sessions;
                 bool needsYou = list.Any(s => s.NeedsYou);
-                DrawGlyph(g, icon, a, Icons.Chat, fg);
+                DrawLogo(g, icon, a, "claude", fg);
                 if (needsYou) { badge = Clay; badgePulse = pulse; }
                 else if (list.Any(s => s.State == "error")) badge = High;
                 else if (list.Any(s => s.State == "terminó" && (DateTime.UtcNow - s.Time).TotalMinutes < 60)) badge = Good;
                 break;
             case "jira":
-                DrawGlyph(g, icon, a, Icons.List, fg);
+                DrawLogo(g, icon, a, "jira", fg);
                 if (jira.Error != "") badge = High;
                 else if (jira.ToDo > 0) badge = Blue; // hay tickets por hacer
                 break;
             case "wt":
-                DrawGlyph(g, icon, a, Icons.Edit, fg);
+                DrawLogo(g, icon, a, "git", fg);
                 badge = Warn;
                 break;
         }
@@ -3342,6 +3342,13 @@ class MonitorForm : Form
             g.DrawString(text, text.Length > 2 ? smallNumberFont : numberFont, b, new RectangleF(box.X, box.Y + dy + 0.5f * scale, box.Width, box.Height), center);
     }
 
+    void DrawLogo(Graphics g, RectangleF box, float a, string key, Color color)
+    {
+        // Mismo grosor de línea que los glifos de Segoe Fluent Icons a 16 px.
+        Logos.Draw(g, key, box, Anim.Fade(color, a), LogoStroke * scale);
+    }
+
+    const float LogoStroke = 1f;
     void DrawGlyph(Graphics g, RectangleF box, float a, string glyph, Color color)
     {
         var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
