@@ -1933,7 +1933,7 @@ class InfoPopup : Form
                             using (var b = new SolidBrush(c(iconColor)))
                                 g.DrawString(confirmId == act.Id ? Icons.Confirm : act.Icon, iconFont, b, new RectangleF(br.X, br.Y + 1, br.Width, br.Height), center);
                         hits.Add(new KeyValuePair<RectangleF, PanelAction>(br, act));
-                        if (hoverId == act.Id && !busy) { tipAnchor = br; tipText = confirmId == act.Id ? "Haz clic otra vez para confirmar" : act.Tip; }
+                        if (hoverId == act.Id && !busy && !act.Pressed) { tipAnchor = br; tipText = confirmId == act.Id ? "Haz clic otra vez para confirmar" : act.Tip; }
                         textRight = br.Left - 8 * S;
                     }
                     if (!string.IsNullOrEmpty(l.ButtonsLabel))
