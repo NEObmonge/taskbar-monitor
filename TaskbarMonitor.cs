@@ -1662,7 +1662,7 @@ class PanelAction
 // Glifos de Segoe Fluent Icons / Segoe MDL2 Assets.
 static class Icons
 {
-    public const string Delete = "\uE74D", Sort = "\uE8CB", Previous = "\uE76B", Next = "\uE76C";
+    public const string Report = "\uE9F9", Delete = "\uE74D", Sort = "\uE8CB", Previous = "\uE76B", Next = "\uE76C";
     public const string Stop = "", Cancel = "", Open = "", Join = "",
                         Settings = "", Folder = "", Confirm = "",
                         Chat = "", List = "", Edit = "", Calendar = "\uE787", Refresh = "";
@@ -3241,6 +3241,7 @@ class MonitorForm : Form
         }
         Push(cpuHist, cpu);
         Push(ramHist, ram);
+        Safe(() => History.Sample(cpu, ram, ramUsedGb, procs));
         lastSampleTick = Environment.TickCount;
         hotSeconds = cpu >= 90 ? hotSeconds + 1 : 0;
 
@@ -3719,7 +3720,7 @@ class MonitorForm : Form
         switch (key)
         {
             case "cpu":
-                lines.Add(PanelLine.Title("CPU " + Math.Round(cpu) + "%"));
+                lines.Add(PanelLine.Title("CPU " + Math.Round(cpu) + "%").With(ReportAction()));
                 if (hotSeconds >= 30) lines.Add(PanelLine.Muted("Sobre 90% desde hace " + Fmt.Duration(TimeSpan.FromSeconds(hotSeconds)), High));
                 lines.Add(PanelLine.Spark(cpuHist, phase));
                 foreach (var p in TopProcesses(key, x => x.Cpu))
@@ -3727,7 +3728,7 @@ class MonitorForm : Form
                 break;
 
             case "ram":
-                lines.Add(PanelLine.Title("RAM " + Math.Round(ram) + "% · " + ramUsedGb.ToString("0.0") + " / " + ramTotalGb.ToString("0.0") + " GB"));
+                lines.Add(PanelLine.Title("RAM " + Math.Round(ram) + "% · " + ramUsedGb.ToString("0.0") + " / " + ramTotalGb.ToString("0.0") + " GB").With(ReportAction()));
                 // La RAM cambia poco: el gráfico usa una escala ajustada a lo que pasó para que se note.
                 float lo = ramHist.Count > 0 ? ramHist.Min() : 0, hi = ramHist.Count > 0 ? ramHist.Max() : 100;
                 float mid = (lo + hi) / 2, span = Math.Max(20, hi - lo + 10);
@@ -3937,6 +3938,28 @@ class MonitorForm : Form
         section("Dirección", Jira.Directions, "JiraSortDir", "desc", true);
         return lines;
     }
+    volatile bool reporting;
+
+    // Reporte de CPU y memoria de las últimas 24 horas, como página en el navegador.
+    PanelAction ReportAction()
+    {
+        return new PanelAction
+        {
+            Id = "report", Icon = Icons.Report, Tip = "Reporte de las últimas 24 horas", Busy = () => reporting,
+            Run = () =>
+            {
+                reporting = true;
+                double total = ramTotalGb;
+                new Thread(() =>
+                {
+                    try { Native.Open(History.Report(total)); }
+                    catch (Exception ex) { Program.LogError(ex); Notice(popup.Key, "No se pudo generar el reporte"); }
+                    finally { reporting = false; }
+                }) { IsBackground = true }.Start();
+            }
+        };
+    }
+
     PanelAction RefreshAction(string key)
     {
         return new PanelAction

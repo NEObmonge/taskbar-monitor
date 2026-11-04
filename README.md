@@ -5,7 +5,7 @@ indicadores que aparecen solo cuando hay algo que mostrar.
 
 | Indicador | Qué muestra | Clic |
 |---|---|---|
-| CPU y RAM | Anillo con el porcentaje. Al pasar el mouse: gráfico de 60 s y procesos que más consumen, con botón para detenerlos. | Administrador de tareas |
+| CPU y RAM | Anillo con el porcentaje, medido como el Administrador de tareas. Al pasar el mouse: gráfico de 60 s, procesos que más consumen (con botón para detenerlos) y un botón para el reporte de las últimas 24 horas. | Administrador de tareas |
 | Compilaciones | Mientras corre MSBuild: repositorio, rama y tiempo; al terminar, si salió bien. | Carpeta del repositorio |
 | Claude | Sesiones de Claude Code y su estado (te pregunta, pide permiso, terminó, trabajando, error). Una sesión que terminó y ya abriste en la app de Claude deja de avisar, igual que el punto de la app. | La sesión más urgente en la app de Claude |
 | Jira | Tus tickets abiertos. Desde la tarjeta se elige cómo agruparlos y ordenarlos; clic en un ticket lo abre. | La dirección configurada (o tus tickets) |
