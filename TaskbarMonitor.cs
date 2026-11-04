@@ -390,6 +390,12 @@ static class Native
         return Rectangle.FromLTRB(abd.rc.Left, abd.rc.Top, abd.rc.Right, abd.rc.Bottom);
     }
 
+    // Encima de todo, pero justo debajo de "above" (su menú desplegable): así no se turnan el primer plano y no parpadea.
+    public static void KeepBelow(IntPtr h, IntPtr above)
+    {
+        SetWindowPos(h, above, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
     public static void KeepOnTop(IntPtr h)
     {
         SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -1683,6 +1689,7 @@ class PanelLine
 class InfoPopup : Form
 {
     public Func<string, List<PanelLine>> Source;
+    public InfoPopup Above; // menú desplegable que va encima de esta tarjeta
     public float S = 1;
     public bool Light;
     public string Key { get; private set; }
@@ -2011,7 +2018,8 @@ class InfoPopup : Form
             Native.ApplyBitmap(Handle, bmp, x, top, (byte)(255 * Anim.Clamp(alpha)));
         }
         if (!Visible) Show();
-        Native.KeepOnTop(Handle);
+        if (Above != null && Above.Visible) Native.KeepBelow(Handle, Above.Handle);
+        else Native.KeepOnTop(Handle);
     }
 
     // El gráfico se desliza continuamente: el último punto entra desde la derecha durante el segundo que dura.
@@ -2995,6 +3003,7 @@ class MonitorForm : Form
         popup.S = scale;
         popup.Source = Panel;
         menu.Source = k => JiraMenu();
+        popup.Above = menu;
         RegisterStartup();
         Safe(Installer.Register); // aparece en Inicio y en Aplicaciones instaladas
         Safe(() => ClaudeHooks.Repair(ClaudeHooks.SettingsPath));
