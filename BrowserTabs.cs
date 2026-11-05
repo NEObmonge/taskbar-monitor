@@ -58,6 +58,19 @@ static class BrowserTabs
         }) { IsBackground = true }.Start();
     }
 
+    // Títulos de las pestañas que se están viendo: la seleccionada en cada ventana del navegador.
+    public static System.Collections.Generic.List<string> SelectedTitles()
+    {
+        var titles = new System.Collections.Generic.List<string>();
+        foreach (var tab in Tabs(""))
+        {
+            object pattern;
+            if (tab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern) && ((SelectionItemPattern)pattern).Current.IsSelected)
+                titles.Add(tab.Current.Name);
+        }
+        return titles;
+    }
+
     static System.Collections.Generic.List<AutomationElement> Tabs(string hint)
     {
         var found = new System.Collections.Generic.List<AutomationElement>();

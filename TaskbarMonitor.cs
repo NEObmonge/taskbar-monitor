@@ -560,6 +560,7 @@ class ClaudeSession
 {
     public string Id, Title, State, Detail, Cwd;
     public DateTime Time; // UTC
+    public bool Open; // abierta en la ventana de Claude (principal o vista dividida)
     public bool Seen; // terminó (o falló) y ya la abriste en la app de Claude: no se avisa con punto
 
     public bool NeedsYou { get { return State == "pregunta" || State == "permiso"; } }
@@ -631,6 +632,7 @@ class ClaudeSession
                 if (s.State == "inicio") continue; // sesión abierta sin actividad todavía
                 if (s.Title == "") s.Title = s.Cwd != "" ? Path.GetFileName(s.Cwd.TrimEnd('\\', '/')) : "Sesión";
                 if (s.State == "terminó" && ClaudeDesktop.WorkingInBackground(s.Id)) s.State = "trabajando";
+                s.Open = ClaudeDesktop.IsOpen(s.Id);
                 if (s.State == "terminó" || s.State == "error") s.Seen = ClaudeDesktop.Seen(s.Id);
                 // Quitada de la tarjeta con la "x": vuelve a aparecer cuando su estado cambia.
                 if (Json.Str(d, "hiddenState") == s.State) continue;
@@ -885,26 +887,40 @@ static class ClaudeDesktop
         return null;
     }
 
-    static string primaryFile, primaryId;
-    static DateTime primaryWrite;
 
-    // La sesión que está abierta en la ventana de Claude (epitaxyPrefs → lastPrimaryCodeSession en su configuración).
-    static string OpenSessionId()
+    static HashSet<string> openIds = new HashSet<string>();
+
+    // Las sesiones abiertas en la ventana de Claude: la principal y las de la vista dividida
+    // (epitaxyPrefs → desktop-frame.paneStore en su configuración).
+    public static HashSet<string> OpenSessionIds()
     {
         string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Claude-Data");
-        if (!Directory.Exists(data)) return null;
+        if (!Directory.Exists(data)) return new HashSet<string>();
         var files = Directory.GetDirectories(data).Select(p => Path.Combine(p, "claude_desktop_config.json")).Where(File.Exists)
             .OrderByDescending(File.GetLastWriteTimeUtc).ToList();
-        if (files.Count == 0) return null;
+        if (files.Count == 0) return new HashSet<string>();
         var write = File.GetLastWriteTimeUtc(files[0]);
-        if (files[0] == primaryFile && write == primaryWrite) return primaryId;
-        var m = Regex.Match(File.ReadAllText(files[0]), "\"lastPrimaryCodeSession\"\\s*:\\s*\\{\\s*\"id\"\\s*:\\s*\"(local_[^\"]+)\"");
+        if (files[0] == primaryFile && write == primaryWrite) return openIds;
+        string text = File.ReadAllText(files[0]);
+        int start = text.IndexOf("\"desktop-frame.paneStore");
+        int end = start < 0 ? -1 : text.IndexOf("\"version\"", start);
+        var ids = new HashSet<string>();
+        if (start >= 0 && end > start)
+            foreach (Match m in Regex.Matches(text.Substring(start, end - start), "\"(local_[0-9a-f-]{36})\"")) ids.Add(m.Groups[1].Value);
         primaryFile = files[0];
         primaryWrite = write;
-        primaryId = m.Success ? m.Groups[1].Value : null;
-        return primaryId;
+        openIds = ids;
+        return ids;
     }
 
+    static string primaryFile;
+    static DateTime primaryWrite;
+
+    public static bool IsOpen(string cliSessionId)
+    {
+        string file = FindFile(cliSessionId);
+        return file != null && OpenSessionIds().Contains(Path.GetFileNameWithoutExtension(file));
+    }
     // Sigue trabajando en segundo plano (por ejemplo, esperando a sus agentes) aunque ya terminó su turno: la app de
     // Claude registra actividad después del final del turno y lo muestra con el punto gris.
     public static bool WorkingInBackground(string cliSessionId)
@@ -930,7 +946,7 @@ static class ClaudeDesktop
         {
             string file = FindFile(cliSessionId);
             if (file == null) return false;
-            if (Path.GetFileNameWithoutExtension(file) == OpenSessionId()) return true;
+            if (OpenSessionIds().Contains(Path.GetFileNameWithoutExtension(file))) return true;
             var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
             double focused = Convert.ToDouble(d.ContainsKey("lastFocusedAt") ? d["lastFocusedAt"] : 0);
             double turn = Convert.ToDouble(d.ContainsKey("lastTurnEdgeAt") ? d["lastTurnEdgeAt"] : 0);
@@ -983,6 +999,28 @@ static class GitHubDesktop
     public static readonly string[,] ClickOptions = { { "desktop", "GitHub Desktop" }, { "folder", "Carpeta" } };
 
     static bool UseDesktop { get { return Config.Get("RepoClick", "desktop") == "desktop" && Installed; } }
+
+    // El worktree (o repositorio) seleccionado en GitHub Desktop, leído de su barra superior ("Current worktree X").
+    public static string Selected()
+    {
+        foreach (var p in Process.GetProcessesByName("GitHubDesktop"))
+            using (p)
+            {
+                if (p.MainWindowHandle == IntPtr.Zero) continue;
+                var window = System.Windows.Automation.AutomationElement.FromHandle(p.MainWindowHandle);
+                string repo = null;
+                foreach (System.Windows.Automation.AutomationElement b in window.FindAll(System.Windows.Automation.TreeScope.Descendants,
+                    new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.Button)))
+                {
+                    string name = b.Current.Name;
+                    if (name.StartsWith("Current worktree ")) return name.Substring(17).Trim();
+                    if (name.StartsWith("Current repository ")) repo = name.Substring(19).Trim();
+                    if (name.StartsWith("Current branch ")) break; // los botones siguientes ya no son de la barra superior
+                }
+                return repo;
+            }
+        return null;
+    }
 
     // Trae al frente la ventana de GitHub Desktop si está abierta (aunque esté minimizada).
     static bool Focus()
@@ -1823,6 +1861,7 @@ class PanelLine
     public PanelLine OnClick(PanelAction act) { RowAct = act; return this; }
 
     public PanelAction[] More = new PanelAction[0]; // más botones, a la izquierda de Act2
+    public bool Bold;                               // lo que tienes abierto ahora (chat, pestaña, worktree)
     public bool? Check;                             // fila de menú: con espacio para la marca, marcada si es true
     public string ButtonsLabel;                     // texto tenue justo a la izquierda de los botones (por ejemplo, el día)
 
@@ -1854,7 +1893,7 @@ class InfoPopup : Form
     readonly List<KeyValuePair<RectangleF, PanelAction>> hits = new List<KeyValuePair<RectangleF, PanelAction>>();
     string hoverId, confirmId;
     int confirmUntil, hoverStart;
-    Font titleFont, bodyFont, headFont, buttonFont, iconFont, pillFont;
+    Font titleFont, bodyFont, boldFont, headFont, buttonFont, iconFont, pillFont;
 
     public InfoPopup()
     {
@@ -1937,6 +1976,7 @@ class InfoPopup : Form
         if (titleFont != null) return;
         titleFont = PickFont(new[] { "Segoe UI Variable Text Semibold", "Segoe UI Semibold" }, 14f * S);
         bodyFont = PickFont(new[] { "Segoe UI Variable Text", "Segoe UI" }, 12f * S);
+        boldFont = PickFont(new[] { "Segoe UI Variable Text Semibold", "Segoe UI Semibold" }, 12f * S);
         headFont = PickFont(new[] { "Segoe UI Variable Text Semibold", "Segoe UI Semibold" }, 12f * S);
         buttonFont = PickFont(new[] { "Segoe UI Variable Text", "Segoe UI" }, 12f * S);
         pillFont = PickFont(new[] { "Segoe UI Variable Text Semibold", "Segoe UI Semibold" }, 11f * S);
@@ -2144,7 +2184,7 @@ class InfoPopup : Form
                                     if (l.Check.Value) g.DrawString(Icons.Confirm, iconFont, b, new RectangleF(pad - 2 * S, y + 1, 18 * S, lh), center);
                                     lx += 24 * S;
                                 }
-                                g.DrawString(l.Left, bodyFont, b, new RectangleF(lx, y, avail - rw - 8 * S - (lx - pad), lh), ellipsis);
+                                g.DrawString(l.Left, l.Bold ? boldFont : bodyFont, b, new RectangleF(lx, y, avail - rw - 8 * S - (lx - pad), lh), ellipsis);
                             }
                             break;
                         case PanelLine.K.Spark:
@@ -3246,6 +3286,7 @@ class MonitorForm : Form
     readonly HashSet<string> removingWorktrees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     volatile string calendarError = "";
     readonly InfoPopup menu = new InfoPopup(); // menú desplegable de una tarjeta
+    volatile string popupKey;                  // la tarjeta abierta, para el hilo de trabajo
     float timeCpu;
     volatile float cpuScale = 1, utility = -1;
     PerformanceCounter utilityCounter;
@@ -3308,6 +3349,7 @@ class MonitorForm : Form
                     BeginInvoke((Action)(() => Safe(() =>
                     {
                         menu.S = scale; menu.Light = lightTheme;
+                        Safe(() => SampleViewing(parts[0]));
                         (parts[0] == "jira-menu" ? menu : popup).Snapshot(parts[0], parts[1]);
                     })));
                 }
@@ -3460,6 +3502,7 @@ class MonitorForm : Form
     void Tick()
     {
         if (!popup.IsOpen) calDay = 0;
+        popupKey = popup.IsOpen ? popup.Key : null;
         if (menu.IsOpen && popup.Key != "jira") menu.Close(false);
         long idle, kernel, user;
         Native.GetSystemTimes(out idle, out kernel, out user);
@@ -3568,6 +3611,8 @@ class MonitorForm : Form
         {
             if (t % 60 == 0 || refreshRepos) { refreshRepos = false; Safe(() => repos = LoadRepos()); }
             Safe(SampleUtility);
+            string shown = popupKey;
+            if (t % 2 == 0 && (shown == "jira" || shown == "wt")) Safe(() => SampleViewing(shown));
             if (t % 21600 == 60) Safe(Updater.Check); // al minuto de abrir y cada 6 horas
             if (t % 2 == 0)
             {
@@ -4056,7 +4101,9 @@ class MonitorForm : Form
                             Run = () => BrowserTabs.Open(site + "/browse/" + ticket, "[" + ticket + "]")
                         };
                     }
-                    lines.Add(PanelLine.Row(s.Title, s.State == "terminó" ? "" : s.StateLabel, StateColor(s)).OnClick(open).With(hide, openJira)); // terminó no lleva etiqueta
+                    var row = PanelLine.Row(s.Title, s.State == "terminó" ? "" : s.StateLabel, StateColor(s)).OnClick(open).With(hide, openJira); // terminó no lleva etiqueta
+                    row.Bold = s.Open; // la que tienes abierta en Claude
+                    lines.Add(row);
                     if (s.Detail != "" && (s.NeedsYou || s.State == "error"))
                         lines.Add(PanelLine.Wrap(Fmt.Cut(s.Detail, 140), null).OnClick(open));
                 }
@@ -4133,8 +4180,10 @@ class MonitorForm : Form
                         shown++;
                         var i = issue;
                         // Si no se agrupa por estado, el estado va como etiqueta.
-                        lines.Add(PanelLine.Row(i.Key + "  " + i.Summary, grouping == "status" ? "" : i.Status, i.Category == "new" ? Blue : (Color?)null)
-                            .OnClick(new PanelAction { Id = "jira:" + i.Key, Run = () => BrowserTabs.Open(j.Site + "/browse/" + i.Key, "[" + i.Key + "]") }));
+                        var ticketRow = PanelLine.Row(i.Key + "  " + i.Summary, grouping == "status" ? "" : i.Status, i.Category == "new" ? Blue : (Color?)null)
+                            .OnClick(new PanelAction { Id = "jira:" + i.Key, Run = () => BrowserTabs.Open(j.Site + "/browse/" + i.Key, "[" + i.Key + "]") });
+                        ticketRow.Bold = viewingJira.Contains(i.Key); // la pestaña que estás viendo en el navegador
+                        lines.Add(ticketRow);
                     }
                 }
                 if (j.Issues.Count > shown) lines.Add(PanelLine.Muted("y " + (j.Issues.Count - shown) + " más"));
@@ -4158,7 +4207,7 @@ class MonitorForm : Form
                 foreach (var r in repos)
                 {
                     var repo = r;
-                    lines.Add(PanelLine.Row(r.Name + (r.Branch != "" ? " · " + r.Branch : ""),
+                    var repoRow = PanelLine.Row(r.Name + (r.Branch != "" ? " · " + r.Branch : ""),
                         r.Changes == 0 ? "limpio" : r.Changes == 1 ? "1 cambio" : r.Changes + " cambios",
                         r.Changes > 0 ? Warn : (Color?)null)
                         // Eliminar va siempre a la derecha, al final de los botones.
@@ -4170,7 +4219,9 @@ class MonitorForm : Form
                                   Run = () => RemoveWorktree(repo)
                               },
                               r.IsWorktree ? FolderAction(repo) : null)
-                        .OnClick(new PanelAction { Id = "repo:" + r.Path, Run = () => GitHubDesktop.OpenRepo(repo.Path) }));
+                        .OnClick(new PanelAction { Id = "repo:" + r.Path, Run = () => GitHubDesktop.OpenRepo(repo.Path) });
+                    repoRow.Bold = string.Equals(viewingWorktree, r.Name, StringComparison.OrdinalIgnoreCase); // el seleccionado en GitHub Desktop
+                    lines.Add(repoRow);
                 }
                 break;
         }
@@ -4178,7 +4229,6 @@ class MonitorForm : Form
         return lines;
     }
 
-    // Pide al hilo de fondo que vuelva a consultar Jira o el calendario ya, sin esperar el próximo ciclo.
     // Menú desplegable de la tarjeta de Jira, debajo de su botón y con el mismo estilo que las tarjetas.
     void ToggleJiraMenu()
     {
@@ -4229,6 +4279,18 @@ class MonitorForm : Form
             try { Updater.Install(); }
             catch { Notice("update", "No se pudo descargar la actualización"); }
         }) { IsBackground = true }.Start();
+    }
+
+    volatile HashSet<string> viewingJira = new HashSet<string>(); // claves de Jira de las pestañas que se están viendo
+    volatile string viewingWorktree;                              // worktree seleccionado en GitHub Desktop
+
+    // Solo con la tarjeta abierta: recorrer las pestañas y GitHub Desktop cuesta algo.
+    void SampleViewing(string key)
+    {
+        if (key == "jira")
+            viewingJira = new HashSet<string>(BrowserTabs.SelectedTitles()
+                .Select(t => Regex.Match(t, @"\[([A-Z][A-Z0-9]+-\d+)\]")).Where(m => m.Success).Select(m => m.Groups[1].Value));
+        else if (key == "wt") viewingWorktree = GitHubDesktop.Selected();
     }
 
     volatile bool reporting;
