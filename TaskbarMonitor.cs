@@ -3939,8 +3939,7 @@ class MonitorForm : Form
                 DrawLogo(g, icon, a, "jira", fg); // sin punto: el conteo ya está en el texto y los errores en la tarjeta
                 break;
             case "wt":
-                DrawLogo(g, icon, a, "git", fg);
-                badge = Warn;
+                DrawLogo(g, icon, a, "git", fg); // sin punto: el texto ya dice cuántos repos tienen cambios
                 break;
             case "update":
                 if (Updater.Installing) DrawSpinner(g, icon, a, Environment.TickCount);
