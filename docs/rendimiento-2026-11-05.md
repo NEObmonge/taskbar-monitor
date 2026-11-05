@@ -97,3 +97,29 @@ Los tramos que leen archivos o la red miden tiempo de reloj, no CPU. Aun así, s
 4. Quitar `Profile=1` al terminar.
 
 **Objetivo después de las optimizaciones 1–3:** CPU promedio por debajo de 0,2 %, menos de 20 procesos git por hora y `claude: sesiones` por debajo de 5 ms.
+
+## Resultado tras aplicar las optimizaciones 1–3
+
+Mediciones de control: 10 min y 5 min, con el mismo uso.
+
+| | Antes (1 h) | Después |
+|---|---|---|
+| CPU promedio | 1,08 % | **0,23 %** (−79 %) |
+| Cuadros redibujados por segundo | ~40 | ~9 |
+| `claude: sesiones`, ms por vuelta | 66,6 | **5,0** |
+| Procesos git por hora | 429 | **~78** (13 en 10 min) |
+| Memoria privada | 61 MB | 57–64 MB (igual) |
+
+Cambios aplicados:
+- **Animación.**
+  - Los anillos se detienen cuando les falta menos de 0,25 % para llegar (`Anim.Approach` con `snap`). Antes nunca terminaban antes de la siguiente muestra.
+  - Los anillos se animan a 30 fps, las transiciones a 60 y los pulsos a 10.
+- **Sesiones de Claude.**
+  - Se guarda en caché el JSON de cada archivo de la app según su fecha de modificación.
+  - Si una sesión no tiene archivo, no se vuelve a buscar durante 60 s. Esa búsqueda recorría todos los `local_*.json` en cada vuelta.
+- **git.**
+  - Se reutiliza el `git status` mientras no cambien el `index` ni el `HEAD` de cada worktree, con un máximo de 5 min de antigüedad.
+  - `worktree list` solo se vuelve a correr cuando cambia `.git\worktrees`.
+  - El botón de refrescar y el borrado de un worktree fuerzan una lectura nueva.
+
+Siguientes pasos posibles: `SampleProcesses` (hallazgo 4) es ahora el tramo de fondo más caro, y quedan los picos de `Tick` (hallazgo 5).

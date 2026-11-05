@@ -325,10 +325,10 @@ static class Anim
     public static float EaseInOut(float t) { t = Clamp(t); return t < 0.5f ? 4 * t * t * t : 1 - (float)Math.Pow(-2 * t + 2, 3) / 2; }
 
     // Acerca un valor a su objetivo con un movimiento suave que no depende de los cuadros por segundo.
-    public static float Approach(float current, float target, float dtMs, float tauMs)
+    public static float Approach(float current, float target, float dtMs, float tauMs, float snap = 0.002f)
     {
         float next = current + (target - current) * (1 - (float)Math.Exp(-dtMs / tauMs));
-        return Math.Abs(target - next) < 0.002f ? target : next;
+        return Math.Abs(target - next) < snap ? target : next;
     }
 
     public static Color Fade(Color c, float alpha) { return Color.FromArgb((int)(c.A * Clamp(alpha)), c); }
@@ -874,7 +874,13 @@ static class ClaudeDesktop
     {
         string file;
         lock (fileCache)
+        {
             if (fileCache.TryGetValue(cliSessionId, out file) && File.Exists(file)) return file;
+            // Una sesión sin archivo de la app (por ejemplo, de la terminal) no se vuelve a buscar por un minuto:
+            // recorrer todos los local_*.json en cada vuelta era el mayor costo de leer las sesiones.
+            DateTime missAt;
+            if (misses.TryGetValue(cliSessionId, out missAt) && (DateTime.UtcNow - missAt).TotalSeconds < 60) return null;
+        }
         foreach (var folder in SessionFolders().Where(Directory.Exists))
             foreach (var f in Directory.GetFiles(folder, "local_*.json", SearchOption.AllDirectories))
                 try
@@ -884,7 +890,24 @@ static class ClaudeDesktop
                     return f;
                 }
                 catch { }
+        lock (fileCache) misses[cliSessionId] = DateTime.UtcNow;
         return null;
+    }
+
+    static readonly Dictionary<string, DateTime> misses = new Dictionary<string, DateTime>();
+    static readonly Dictionary<string, KeyValuePair<DateTime, Dictionary<string, object>>> parsed =
+        new Dictionary<string, KeyValuePair<DateTime, Dictionary<string, object>>>();
+
+    // El contenido del archivo de la app, que solo se vuelve a leer cuando cambia.
+    static Dictionary<string, object> Read(string file)
+    {
+        var write = File.GetLastWriteTimeUtc(file);
+        KeyValuePair<DateTime, Dictionary<string, object>> hit;
+        lock (parsed)
+            if (parsed.TryGetValue(file, out hit) && hit.Key == write) return hit.Value;
+        var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+        lock (parsed) parsed[file] = new KeyValuePair<DateTime, Dictionary<string, object>>(write, d);
+        return d;
     }
 
 
@@ -929,7 +952,7 @@ static class ClaudeDesktop
         {
             string file = FindFile(cliSessionId);
             if (file == null) return false;
-            var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+            var d = Read(file);
             double activity = Convert.ToDouble(d.ContainsKey("lastActivityAt") ? d["lastActivityAt"] : 0);
             double turn = Convert.ToDouble(d.ContainsKey("lastTurnEdgeAt") ? d["lastTurnEdgeAt"] : 0);
             double now = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
@@ -947,7 +970,7 @@ static class ClaudeDesktop
             string file = FindFile(cliSessionId);
             if (file == null) return false;
             if (OpenSessionIds().Contains(Path.GetFileNameWithoutExtension(file))) return true;
-            var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+            var d = Read(file);
             double focused = Convert.ToDouble(d.ContainsKey("lastFocusedAt") ? d["lastFocusedAt"] : 0);
             double turn = Convert.ToDouble(d.ContainsKey("lastTurnEdgeAt") ? d["lastTurnEdgeAt"] : 0);
             return focused > 0 && focused >= turn;
@@ -3555,9 +3578,12 @@ class MonitorForm : Form
         float dt = Math.Max(1, Math.Min(100, now - lastFrameTick));
         lastFrameTick = now;
 
-        shownCpu = Anim.Approach(shownCpu, cpu, dt, 260);
-        shownRam = Anim.Approach(shownRam, ram, dt, 260);
-        bool moving = shownCpu != cpu || shownRam != ram || numbers.Values.Any(n => now - n.Tick < NumberFadeMs);
+        // Los anillos llegan a su valor cuando falta menos de 0,25 % (no se nota): con el umbral de 0,002 nunca
+        // terminaban antes de la siguiente muestra y la barra se redibujaba 40 veces por segundo sin parar.
+        shownCpu = Anim.Approach(shownCpu, cpu, dt, 260, 0.25f);
+        shownRam = Anim.Approach(shownRam, ram, dt, 260, 0.25f);
+        bool rings = shownCpu != cpu || shownRam != ram || numbers.Values.Any(n => now - n.Tick < NumberFadeMs);
+        bool moving = false;
         var visible = new HashSet<string>(VisibleItems());
         foreach (var k in Order)
         {
@@ -3580,7 +3606,11 @@ class MonitorForm : Form
                 if (menu.Visible) menu.Frame(); // después de la tarjeta, para quedar encima
             }
         }
-        animTimer.Enabled = Visible && (moving || popup.Visible || Updater.Installing || hotSeconds >= 30 || buildsRunning.Length > 0 || sessions.Any(s => s.NeedsYou));
+        // Transiciones a 60 fps; los pulsos (CPU alta, compilando, sesión esperando) se ven igual a 10 fps y cuestan 6 veces menos.
+        bool smooth = moving || popup.Visible || Updater.Installing;
+        bool pulsing = hotSeconds >= 30 || buildsRunning.Length > 0 || sessions.Any(s => s.NeedsYou);
+        animTimer.Interval = smooth ? 16 : rings ? 33 : 100; // anillos a 30 fps, pulsos a 10 fps
+        animTimer.Enabled = Visible && (smooth || rings || pulsing);
     }
 
     // El panel se abre al pasar sobre un indicador y sigue abierto mientras el mouse esté en el indicador o en el panel.
@@ -3609,7 +3639,7 @@ class MonitorForm : Form
     {
         for (int t = 0; ; t++)
         {
-            if (t % 60 == 0 || refreshRepos) { refreshRepos = false; Safe(() => Prof.Time("repos: git status de cada repo", () => repos = LoadRepos())); }
+            if (t % 60 == 0 || refreshRepos) { bool force = refreshRepos; refreshRepos = false; Safe(() => Prof.Time("repos: git status de cada repo", () => repos = LoadRepos(force))); }
             Safe(() => Prof.Time("cpu: contador de utilidad", SampleUtility));
             string shown = popupKey;
             if (t % 2 == 0 && (shown == "jira" || shown == "wt")) Safe(() => Prof.Time("negrita: " + shown + " (UI Automation)", () => SampleViewing(shown)));
@@ -4411,7 +4441,7 @@ class MonitorForm : Form
             catch (Exception ex) { error = ex.Message; }
             Program.Log(error == "" ? "Worktree eliminado: " + r.Path : "No se pudo eliminar el worktree " + r.Path + ": " + error);
             if (error != "") Notice("wt", "No se pudo eliminar " + r.Name + ": " + Fmt.Cut(error.Replace("fatal: ", ""), 120));
-            Safe(() => Prof.Time("repos: git status de cada repo", () => repos = LoadRepos())); // la línea desaparece en cuanto se elimina
+            Safe(() => Prof.Time("repos: git status de cada repo", () => repos = LoadRepos(true))); // la línea desaparece en cuanto se elimina
             lock (removingWorktrees) removingWorktrees.Remove(r.Path);
         }) { IsBackground = true }.Start();
     }
@@ -4602,8 +4632,10 @@ class MonitorForm : Form
 
     // Cada carpeta configurada puede ser un repositorio o contener varios. De cada repositorio se agregan también
     // sus worktrees, estén donde estén (git los conoce: "git worktree list").
-    static List<RepoInfo> LoadRepos()
+    static bool forceRepos;
+    static List<RepoInfo> LoadRepos(bool force = false)
     {
+        forceRepos = force;
         var list = new List<RepoInfo>();
         var roots = Config.Get("ReposRoots", Config.Get("ReposRoot", "")).Split('|').Select(p => p.Trim()).Where(p => p != "" && Directory.Exists(p));
         foreach (var root in roots)
@@ -4612,19 +4644,68 @@ class MonitorForm : Form
                 {
                     string full = Path.GetFullPath(dir).TrimEnd('\\');
                     if (!Directory.Exists(full) || list.Any(r => string.Equals(r.Path, full, StringComparison.OrdinalIgnoreCase))) continue;
-                    list.Add(new RepoInfo
+                    // Si su índice y su HEAD no cambiaron se reusa lo anterior (hasta 5 min, por los archivos editados
+                    // sin agregar): antes se lanzaban ~430 git por hora.
+                    string sig = RepoSignature(full);
+                    RepoCache hit;
+                    if (!force && repoCache.TryGetValue(full, out hit) && hit.Sig == sig && (DateTime.UtcNow - hit.At).TotalMinutes < 5)
+                    { list.Add(hit.Info); continue; }
+                    var info = new RepoInfo
                     {
                         Name = Path.GetFileName(full),
                         Path = full,
                         Branch = Git(full, "branch --show-current").Trim(),
                         Changes = Git(full, "status --porcelain").Split('\n').Count(l => l.Trim() != ""),
                         IsWorktree = File.Exists(Path.Combine(full, ".git")) // en un worktree, .git es un archivo
-                    });
+                    };
+                    repoCache[full] = new RepoCache { Sig = sig, At = DateTime.UtcNow, Info = info };
+                    list.Add(info);
                 }
         return list;
     }
 
+    class RepoCache { public string Sig; public DateTime At; public RepoInfo Info; }
+    static readonly Dictionary<string, RepoCache> repoCache = new Dictionary<string, RepoCache>(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, KeyValuePair<string, string[]>> worktreeCache = new Dictionary<string, KeyValuePair<string, string[]>>(StringComparer.OrdinalIgnoreCase);
+
+    // La carpeta de git de un repositorio o worktree (en un worktree, .git es un archivo "gitdir: ...").
+    static string GitDir(string dir)
+    {
+        string git = Path.Combine(dir, ".git");
+        if (Directory.Exists(git)) return git;
+        try
+        {
+            string line = File.ReadAllText(git).Trim();
+            if (line.StartsWith("gitdir:")) return Path.GetFullPath(Path.Combine(dir, line.Substring(7).Trim()));
+        }
+        catch { }
+        return git;
+    }
+
+    static string Stamp(string path)
+    {
+        try { return File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks.ToString() : Directory.Exists(path) ? Directory.GetLastWriteTimeUtc(path).Ticks.ToString() : "-"; }
+        catch { return "?"; }
+    }
+
+    static string RepoSignature(string dir)
+    {
+        string gd = GitDir(dir);
+        return Stamp(Path.Combine(gd, "index")) + "|" + Stamp(Path.Combine(gd, "HEAD"));
+    }
+
+    // "git worktree list" solo se vuelve a correr cuando cambia la carpeta .git\worktrees (se agregó o quitó uno).
     static IEnumerable<string> Worktrees(string repo)
+    {
+        string sig = Stamp(Path.Combine(GitDir(repo), "worktrees"));
+        KeyValuePair<string, string[]> hit;
+        if (!forceRepos && worktreeCache.TryGetValue(repo, out hit) && hit.Key == sig) return hit.Value;
+        var list = WorktreesNow(repo).ToArray();
+        worktreeCache[repo] = new KeyValuePair<string, string[]>(sig, list);
+        return list;
+    }
+
+    static IEnumerable<string> WorktreesNow(string repo)
     {
         return Git(repo, "worktree list --porcelain").Split('\n')
             .Where(l => l.StartsWith("worktree ")).Select(l => l.Substring(9).Trim().Replace('/', '\\'));
