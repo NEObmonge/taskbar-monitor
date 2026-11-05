@@ -3936,9 +3936,7 @@ class MonitorForm : Form
                 else if (list.Any(s => s.State == "trabajando")) badge = Color.FromArgb(128, 128, 128); // gris, como en la app de Claude
                 break;
             case "jira":
-                DrawLogo(g, icon, a, "jira", fg);
-                if (jira.Error != "") badge = High;
-                else if (jira.ToDo > 0) badge = Blue; // hay tickets por hacer
+                DrawLogo(g, icon, a, "jira", fg); // sin punto: el conteo ya está en el texto y los errores en la tarjeta
                 break;
             case "wt":
                 DrawLogo(g, icon, a, "git", fg);
