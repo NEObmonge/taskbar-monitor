@@ -3317,9 +3317,9 @@ class MonitorForm : Form
 
         Native.GetSystemTimes(out prevIdle, out prevKernel, out prevUser);
 
-        timer.Tick += (s, e) => Tick();
-        animTimer.Tick += (s, e) => Frame();
-        hoverTimer.Tick += (s, e) => TrackMouse();
+        timer.Tick += (s, e) => Prof.Time("ui: Tick cada 1 s", Tick);
+        animTimer.Tick += (s, e) => Prof.Time("ui: Frame (animación 16 ms)", Frame);
+        hoverTimer.Tick += (s, e) => Prof.Time("ui: TrackMouse cada 40 ms", TrackMouse);
         clickTimer.Tick += (s, e) => { clickTimer.Stop(); if (pendingClick != null) PrimaryAction(pendingClick); };
         timer.Start();
         hoverTimer.Start();
@@ -3524,7 +3524,7 @@ class MonitorForm : Form
         }
         Push(cpuHist, cpu);
         Push(ramHist, ram);
-        Safe(() => History.Sample(cpu, ram, ramUsedGb, procs));
+        Safe(() => Prof.Time("historial: muestra", () => History.Sample(cpu, ram, ramUsedGb, procs)));
         lastSampleTick = Environment.TickCount;
         hotSeconds = cpu >= 90 ? hotSeconds + 1 : 0;
 
@@ -3571,12 +3571,12 @@ class MonitorForm : Form
         if (Visible)
         {
             Reposition();
-            Render();
+            Prof.Time("ui: dibujar barra", Render);
             if (popup.Visible)
             {
                 var anchor = AnchorFor(popup.Key);
                 if (anchor.HasValue) popup.AnchorRect = anchor.Value;
-                popup.Frame();
+                Prof.Time("ui: dibujar tarjeta", popup.Frame);
                 if (menu.Visible) menu.Frame(); // después de la tarjeta, para quedar encima
             }
         }
@@ -3609,16 +3609,16 @@ class MonitorForm : Form
     {
         for (int t = 0; ; t++)
         {
-            if (t % 60 == 0 || refreshRepos) { refreshRepos = false; Safe(() => repos = LoadRepos()); }
-            Safe(SampleUtility);
+            if (t % 60 == 0 || refreshRepos) { refreshRepos = false; Safe(() => Prof.Time("repos: git status de cada repo", () => repos = LoadRepos())); }
+            Safe(() => Prof.Time("cpu: contador de utilidad", SampleUtility));
             string shown = popupKey;
-            if (t % 2 == 0 && (shown == "jira" || shown == "wt")) Safe(() => SampleViewing(shown));
+            if (t % 2 == 0 && (shown == "jira" || shown == "wt")) Safe(() => Prof.Time("negrita: " + shown + " (UI Automation)", () => SampleViewing(shown)));
             if (t % 21600 == 60) Safe(Updater.Check); // al minuto de abrir y cada 6 horas
             if (t % 2 == 0)
             {
-                Safe(() => procs = SampleProcesses());
-                Safe(CheckBuilds);
-                Safe(() => sessions = ClaudeSession.LoadAll());
+                Safe(() => Prof.Time("procesos: muestreo", () => procs = SampleProcesses()));
+                Safe(() => Prof.Time("compilaciones: MSBuild", CheckBuilds));
+                Safe(() => Prof.Time("claude: sesiones", () => sessions = ClaudeSession.LoadAll()));
             }
             // Si la última vez falló (por ejemplo, al encender la PC todavía sin red), se reintenta cada 30 s.
             if (t % 300 == 0 || refreshJira || (t % 30 == 0 && jira.Error != ""))
@@ -3626,7 +3626,7 @@ class MonitorForm : Form
                 refreshJira = false;
                 string before = jira.Error;
                 loadingJira = true;
-                Safe(() => jira = LoadJira());
+                Safe(() => Prof.Time("jira: consulta", () => jira = LoadJira()));
                 loadingJira = false;
                 if (jira.Error != before) Program.Log(jira.Error != "" ? "Jira: " + jira.Error : "Jira: conectado (" + jira.Issues.Count + " tickets)");
             }
@@ -3635,7 +3635,7 @@ class MonitorForm : Form
                 refreshCalendar = false;
                 string before = calendarError;
                 loadingCalendar = true;
-                Safe(LoadCalendar);
+                Safe(() => Prof.Time("calendario: consulta", LoadCalendar));
                 loadingCalendar = false;
                 if (calendarError != before) Program.Log(calendarError != "" ? "Calendario: " + calendarError : "Calendario: conectado (" + meetings.Count + " eventos)");
             }
@@ -4082,7 +4082,7 @@ class MonitorForm : Form
                         Run = () =>
                         {
                             Safe(() => ClaudeSession.Hide(session));
-                            Safe(() => sessions = ClaudeSession.LoadAll());
+                            Safe(() => Prof.Time("claude: sesiones", () => sessions = ClaudeSession.LoadAll()));
                             // Opcional (Ajustes → Claude Code): cerrar también la pestaña del ticket de Jira de ese chat.
                             var k = Regex.Match(session.Title, @"\b[A-Z][A-Z0-9]+-\d+\b");
                             if (k.Success && Config.Flag("CloseJiraTabOnHide")) BrowserTabs.Close("[" + k.Value + "]");
@@ -4411,7 +4411,7 @@ class MonitorForm : Form
             catch (Exception ex) { error = ex.Message; }
             Program.Log(error == "" ? "Worktree eliminado: " + r.Path : "No se pudo eliminar el worktree " + r.Path + ": " + error);
             if (error != "") Notice("wt", "No se pudo eliminar " + r.Name + ": " + Fmt.Cut(error.Replace("fatal: ", ""), 120));
-            Safe(() => repos = LoadRepos()); // la línea desaparece en cuanto se elimina
+            Safe(() => Prof.Time("repos: git status de cada repo", () => repos = LoadRepos())); // la línea desaparece en cuanto se elimina
             lock (removingWorktrees) removingWorktrees.Remove(r.Path);
         }) { IsBackground = true }.Start();
     }
@@ -4586,6 +4586,7 @@ class MonitorForm : Form
 
     static string Git(string dir, string args)
     {
+        Prof.Spawned++;
         var psi = new ProcessStartInfo("git", "-C \"" + dir + "\" " + args)
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
