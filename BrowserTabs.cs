@@ -36,6 +36,42 @@ static class BrowserTabs
         return null;
     }
 
+    // Cierra las pestañas cuyo título tenga ese texto, con su propio botón de cerrar (sin traer el navegador al frente).
+    public static void Close(string titleHint)
+    {
+        new System.Threading.Thread(() =>
+        {
+            try
+            {
+                foreach (var tab in Tabs(titleHint))
+                {
+                    var button = tab.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                    object pattern;
+                    if (button != null && button.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))
+                    {
+                        ((InvokePattern)pattern).Invoke();
+                        Program.Log("Pestaña cerrada: " + titleHint);
+                    }
+                }
+            }
+            catch (Exception ex) { Program.LogError(ex); }
+        }) { IsBackground = true }.Start();
+    }
+
+    static System.Collections.Generic.List<AutomationElement> Tabs(string hint)
+    {
+        var found = new System.Collections.Generic.List<AutomationElement>();
+        var pids = Browsers.SelectMany(n => Process.GetProcessesByName(n)).Select(p => { int id = p.Id; p.Dispose(); return id; }).ToList();
+        if (pids.Count == 0) return found;
+        foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+        {
+            if (!pids.Contains(window.Current.ProcessId)) continue;
+            foreach (AutomationElement tab in window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem)))
+                if (tab.Current.Name.IndexOf(hint, StringComparison.OrdinalIgnoreCase) >= 0) found.Add(tab);
+        }
+        return found;
+    }
+
     static bool Focus(string hint)
     {
         var pids = Browsers.SelectMany(n => Process.GetProcessesByName(n)).Select(p => { int id = p.Id; p.Dispose(); return id; }).ToList();

@@ -2598,6 +2598,8 @@ class SettingsForm : Form
         };
         Row(card, "Conectar con Claude Code", "Agrega hooks en ~/.claude/settings.json para saber qué sesión trabaja, " +
             "te hizo una pregunta, pide permiso o terminó. Aplica a las sesiones que abras después.", claude);
+        ToggleRow(card, "Al quitar un chat, cerrar su ticket de Jira", "Si el nombre del chat trae una clave de Jira (por ejemplo NEO-123), " +
+            "la \"x\" de la tarjeta de Claude también cierra la pestaña de ese ticket en el navegador, si está abierta.", "CloseJiraTabOnHide");
         card.Finish();
 
         Section("Jira", null);
@@ -4032,7 +4034,14 @@ class MonitorForm : Form
                     var hide = new PanelAction
                     {
                         Id = "hide:" + s.Id, Icon = Icons.Cancel, Tip = "Quitar de la lista (vuelve si la sesión cambia)",
-                        Run = () => { Safe(() => ClaudeSession.Hide(session)); Safe(() => sessions = ClaudeSession.LoadAll()); }
+                        Run = () =>
+                        {
+                            Safe(() => ClaudeSession.Hide(session));
+                            Safe(() => sessions = ClaudeSession.LoadAll());
+                            // Opcional (Ajustes → Claude Code): cerrar también la pestaña del ticket de Jira de ese chat.
+                            var k = Regex.Match(session.Title, @"\b[A-Z][A-Z0-9]+-\d+\b");
+                            if (k.Success && Config.Flag("CloseJiraTabOnHide")) BrowserTabs.Close("[" + k.Value + "]");
+                        }
                     };
                     // Si el nombre del chat trae una clave de Jira (NEO-123), un botón abre ese ticket.
                     var jiraKey = Regex.Match(s.Title, @"\b[A-Z][A-Z0-9]+-\d+\b");
