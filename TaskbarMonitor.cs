@@ -596,6 +596,16 @@ class ClaudeSession
         }
     }
 
+    // Quita la sesión de la tarjeta (no de Claude) hasta que cambie su estado; el hook reescribe el archivo en cada cambio.
+    public static void Hide(ClaudeSession s)
+    {
+        string file = Path.Combine(Paths.Claude, s.Id + ".json");
+        var js = new JavaScriptSerializer();
+        var d = js.Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+        d["hiddenState"] = s.State;
+        File.WriteAllText(file, js.Serialize(d), new UTF8Encoding(false));
+    }
+
     public static List<ClaudeSession> LoadAll()
     {
         var list = new List<ClaudeSession>();
@@ -620,7 +630,10 @@ class ClaudeSession
                 };
                 if (s.State == "inicio") continue; // sesión abierta sin actividad todavía
                 if (s.Title == "") s.Title = s.Cwd != "" ? Path.GetFileName(s.Cwd.TrimEnd('\\', '/')) : "Sesión";
+                if (s.State == "terminó" && ClaudeDesktop.WorkingInBackground(s.Id)) s.State = "trabajando";
                 if (s.State == "terminó" || s.State == "error") s.Seen = ClaudeDesktop.Seen(s.Id);
+                // Quitada de la tarjeta con la "x": vuelve a aparecer cuando su estado cambia.
+                if (Json.Str(d, "hiddenState") == s.State) continue;
                 list.Add(s);
             }
             catch { }
@@ -890,6 +903,23 @@ static class ClaudeDesktop
         primaryWrite = write;
         primaryId = m.Success ? m.Groups[1].Value : null;
         return primaryId;
+    }
+
+    // Sigue trabajando en segundo plano (por ejemplo, esperando a sus agentes) aunque ya terminó su turno: la app de
+    // Claude registra actividad después del final del turno y lo muestra con el punto gris.
+    public static bool WorkingInBackground(string cliSessionId)
+    {
+        try
+        {
+            string file = FindFile(cliSessionId);
+            if (file == null) return false;
+            var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+            double activity = Convert.ToDouble(d.ContainsKey("lastActivityAt") ? d["lastActivityAt"] : 0);
+            double turn = Convert.ToDouble(d.ContainsKey("lastTurnEdgeAt") ? d["lastTurnEdgeAt"] : 0);
+            double now = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+            return activity - turn > 5000 && now - activity < 15 * 60 * 1000; // sin actividad en 15 min, se da por terminada
+        }
+        catch { return false; }
     }
 
     // Igual que el punto de la app de Claude: la sesión ya se vio si es la que tienes abierta, o si la abriste
@@ -3999,7 +4029,12 @@ class MonitorForm : Form
                     // Clic en la sesión: se abre esa sesión en la app de Claude.
                     var session = s;
                     var open = new PanelAction { Id = "session:" + s.Id, Run = () => OpenClaudeSession(session.Id) };
-                    lines.Add(PanelLine.Row(s.Title, s.State == "terminó" ? "" : s.StateLabel, StateColor(s)).OnClick(open)); // terminó no lleva etiqueta
+                    var hide = new PanelAction
+                    {
+                        Id = "hide:" + s.Id, Icon = Icons.Cancel, Tip = "Quitar de la lista (vuelve si la sesión cambia)",
+                        Run = () => { Safe(() => ClaudeSession.Hide(session)); Safe(() => sessions = ClaudeSession.LoadAll()); }
+                    };
+                    lines.Add(PanelLine.Row(s.Title, s.State == "terminó" ? "" : s.StateLabel, StateColor(s)).OnClick(open).With(hide)); // terminó no lleva etiqueta
                     if (s.Detail != "" && (s.NeedsYou || s.State == "error"))
                         lines.Add(PanelLine.Wrap(Fmt.Cut(s.Detail, 140), null).OnClick(open));
                 }
