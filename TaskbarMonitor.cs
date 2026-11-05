@@ -3394,7 +3394,7 @@ class MonitorForm : Form
             case "meet":
                 bool inProgress;
                 var m = CurrentMeeting(out inProgress);
-                Native.Open(m != null && m.Link != "" ? m.Link : "https://calendar.google.com/");
+                if (m != null && m.Link != "") BrowserTabs.Open(m.Link, BrowserTabs.HintFor(m.Link)); else Native.Open("https://calendar.google.com/");
                 break;
             case "jira":
                 var j = jira;
@@ -4077,7 +4077,7 @@ class MonitorForm : Form
                         var i = issue;
                         // Si no se agrupa por estado, el estado va como etiqueta.
                         lines.Add(PanelLine.Row(i.Key + "  " + i.Summary, grouping == "status" ? "" : i.Status, i.Category == "new" ? Blue : (Color?)null)
-                            .OnClick(new PanelAction { Id = "jira:" + i.Key, Run = () => Native.Open(j.Site + "/browse/" + i.Key) }));
+                            .OnClick(new PanelAction { Id = "jira:" + i.Key, Run = () => BrowserTabs.Open(j.Site + "/browse/" + i.Key, "[" + i.Key + "]") }));
                     }
                 }
                 if (j.Issues.Count > shown) lines.Add(PanelLine.Muted("y " + (j.Issues.Count - shown) + " más"));
@@ -4244,7 +4244,7 @@ class MonitorForm : Form
         return new PanelAction
         {
             Id = "join:" + m.Start.Ticks, Icon = Icons.Join, Enabled = link,
-            Tip = link ? "Unirse a la reunión" : "Sin enlace de videollamada", Run = () => Native.Open(m.Link)
+            Tip = link ? "Unirse a la reunión" : "Sin enlace de videollamada", Run = () => BrowserTabs.Open(m.Link, BrowserTabs.HintFor(m.Link))
         };
     }
 
