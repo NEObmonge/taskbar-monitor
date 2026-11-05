@@ -4034,7 +4034,20 @@ class MonitorForm : Form
                         Id = "hide:" + s.Id, Icon = Icons.Cancel, Tip = "Quitar de la lista (vuelve si la sesión cambia)",
                         Run = () => { Safe(() => ClaudeSession.Hide(session)); Safe(() => sessions = ClaudeSession.LoadAll()); }
                     };
-                    lines.Add(PanelLine.Row(s.Title, s.State == "terminó" ? "" : s.StateLabel, StateColor(s)).OnClick(open).With(hide)); // terminó no lleva etiqueta
+                    // Si el nombre del chat trae una clave de Jira (NEO-123), un botón abre ese ticket.
+                    var jiraKey = Regex.Match(s.Title, @"\b[A-Z][A-Z0-9]+-\d+\b");
+                    string site = Jira.Normalize(Config.Get("JiraSite", ""));
+                    PanelAction openJira = null;
+                    if (jiraKey.Success && site != "")
+                    {
+                        string ticket = jiraKey.Value;
+                        openJira = new PanelAction
+                        {
+                            Id = "jira-of:" + s.Id, Icon = Icons.Open, Tip = "Abrir " + ticket + " en Jira",
+                            Run = () => BrowserTabs.Open(site + "/browse/" + ticket, "[" + ticket + "]")
+                        };
+                    }
+                    lines.Add(PanelLine.Row(s.Title, s.State == "terminó" ? "" : s.StateLabel, StateColor(s)).OnClick(open).With(hide, openJira)); // terminó no lleva etiqueta
                     if (s.Detail != "" && (s.NeedsYou || s.State == "error"))
                         lines.Add(PanelLine.Wrap(Fmt.Cut(s.Detail, 140), null).OnClick(open));
                 }
