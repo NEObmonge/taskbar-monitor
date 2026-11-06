@@ -93,6 +93,7 @@ static class Program
         {
             if (!created)
             {
+                if (mode == "--auto") return; // lo abrió la tarea de Windows y ya estaba corriendo: nada que hacer
                 // Ya está corriendo: abrir el .exe otra vez abre sus ajustes.
                 AllowSetForegroundWindow(-1);
                 try { using (var ev = EventWaitHandle.OpenExisting(MonitorForm.OpenSettingsEvent)) ev.Set(); } catch { }
@@ -103,6 +104,8 @@ static class Program
             // Un error puntual (un dato raro, una ventana que se cierra a destiempo) queda anotado y la app sigue.
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) => LogError(e.Exception);
+            // Un error en otro hilo cierra el proceso sin aviso: al menos queda anotado por qué.
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => Log("ERROR FATAL " + e.ExceptionObject);
             Directory.CreateDirectory(Paths.Data);
             Log("Inicio " + Application.ProductVersion + " desde " + Application.ExecutablePath);
             Application.ApplicationExit += (s, e) => Log("Cierre");
@@ -114,8 +117,31 @@ static class Program
 #region Utilidades
 static class Paths
 {
-    public static readonly string Data = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TaskbarMonitor");
+    public static readonly string Data = FindData();
+
+    // La app de escritorio de Claude es un paquete MSIX: lo que corre dentro (los hooks de Claude Code, o esta app
+    // abierta desde Claude) escribe en %LOCALAPPDATA% pero Windows lo desvía a Packages\Claude_*\LocalCache\Local.
+    // Abierta desde Inicio, la app no veía esos ajustes ni las sesiones de Claude (solo mostraba CPU y RAM). Se usa
+    // siempre esa carpeta si existe, así dentro y fuera del paquete se comparte la misma.
+    static string FindData()
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string normal = Path.Combine(local, "TaskbarMonitor");
+        try
+        {
+            string packages = Path.Combine(local, "Packages");
+            if (Directory.Exists(packages))
+            {
+                var best = Directory.GetDirectories(packages, "Claude_*")
+                    .Select(p => Path.Combine(p, "LocalCache", "Local", "TaskbarMonitor"))
+                    .Where(d => File.Exists(Path.Combine(d, "config.ini")) || Directory.Exists(Path.Combine(d, "claude")))
+                    .OrderByDescending(d => Directory.GetLastWriteTimeUtc(d)).FirstOrDefault();
+                if (best != null) return best;
+            }
+        }
+        catch { }
+        return normal;
+    }
     public static readonly string Claude = Path.Combine(Data, "claude");
     public static readonly string Config = Path.Combine(Data, "config.ini");
 }
@@ -4116,18 +4142,7 @@ class MonitorForm : Form
                         }
                     };
                     // Si el nombre del chat trae una clave de Jira (NEO-123), un botón abre ese ticket.
-                    var jiraKey = Regex.Match(s.Title, @"\b[A-Z][A-Z0-9]+-\d+\b");
-                    string site = Jira.Normalize(Config.Get("JiraSite", ""));
-                    PanelAction openJira = null;
-                    if (jiraKey.Success && site != "")
-                    {
-                        string ticket = jiraKey.Value;
-                        openJira = new PanelAction
-                        {
-                            Id = "jira-of:" + s.Id, Icon = Icons.Open, Tip = "Abrir " + ticket + " en Jira",
-                            Run = () => BrowserTabs.Open(site + "/browse/" + ticket, "[" + ticket + "]")
-                        };
-                    }
+                    var openJira = OpenJiraAction(s.Title, "jira-of:" + s.Id);
                     var row = PanelLine.Row(s.Title, s.State == "terminó" ? "" : s.StateLabel, StateColor(s)).OnClick(open).With(hide, openJira); // terminó no lleva etiqueta
                     row.Bold = s.Open; // la que tienes abierta en Claude
                     lines.Add(row);
@@ -4238,14 +4253,15 @@ class MonitorForm : Form
                         r.Changes == 0 ? "limpio" : r.Changes == 1 ? "1 cambio" : r.Changes + " cambios",
                         r.Changes > 0 ? Warn : (Color?)null)
                         // Eliminar va siempre a la derecha, al final de los botones.
-                        .With(!r.IsWorktree ? FolderAction(repo) : new PanelAction
+                        .Buttons(new[] { !r.IsWorktree ? FolderAction(repo) : new PanelAction
                               {
                                   Id = "rmwt:" + r.Path, Icon = Icons.Delete, Confirm = true,
                                   Tip = r.Changes == 0 ? "Eliminar worktree" : "Eliminar worktree y sus " + (r.Changes == 1 ? "1 cambio" : r.Changes + " cambios") + " sin commit",
                                   Busy = () => { lock (removingWorktrees) return removingWorktrees.Contains(repo.Path); },
                                   Run = () => RemoveWorktree(repo)
                               },
-                              r.IsWorktree ? FolderAction(repo) : null)
+                              r.IsWorktree ? FolderAction(repo) : null,
+                              OpenJiraAction(r.Branch, "jira-of-repo:" + r.Path) }.Where(b => b != null).ToArray()) // la rama trae la clave (NEO-123)
                         .OnClick(new PanelAction { Id = "repo:" + r.Path, Run = () => GitHubDesktop.OpenRepo(repo.Path) });
                     repoRow.Bold = string.Equals(viewingWorktree, r.Name, StringComparison.OrdinalIgnoreCase); // el seleccionado en GitHub Desktop
                     lines.Add(repoRow);
@@ -4254,6 +4270,20 @@ class MonitorForm : Form
         }
         if (lines.Count > 0 && noticeKey == key && Environment.TickCount - noticeUntil < 0) lines.Add(PanelLine.Muted(notice));
         return lines;
+    }
+
+    // Botón que abre el ticket de Jira cuya clave (NEO-123) aparece en el texto; null si no hay clave o Jira.
+    static PanelAction OpenJiraAction(string text, string id)
+    {
+        var key = Regex.Match(text ?? "", @"\b[A-Z][A-Z0-9]+-\d+\b", RegexOptions.IgnoreCase);
+        string site = Jira.Normalize(Config.Get("JiraSite", ""));
+        if (!key.Success || site == "") return null;
+        string ticket = key.Value.ToUpperInvariant();
+        return new PanelAction
+        {
+            Id = id, Icon = Icons.Open, Tip = "Abrir " + ticket + " en Jira",
+            Run = () => BrowserTabs.Open(site + "/browse/" + ticket, "[" + ticket + "]")
+        };
     }
 
     // Menú desplegable de la tarjeta de Jira, debajo de su botón y con el mismo estilo que las tarjetas.
