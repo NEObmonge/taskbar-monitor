@@ -3710,8 +3710,23 @@ class MonitorForm : Form
 
     void Worker()
     {
+        string lastOpened = null;
+        DateTime jiraAt = DateTime.MinValue, calendarAt = DateTime.MinValue;
         for (int t = 0; ; t++)
         {
+            // Al abrir una tarjeta se actualiza lo suyo (la tarjeta se muestra al instante con lo que hay): los repos
+            // siempre (si no cambiaron casi no cuesta), Jira si tiene más de 90 s y el calendario si tiene más de 5 min.
+            string opened = popupKey;
+            bool reposOnOpen = false;
+            if (opened != lastOpened)
+            {
+                lastOpened = opened;
+                if (opened == "wt") reposOnOpen = true;
+                if (opened == "jira" && (DateTime.UtcNow - jiraAt).TotalSeconds > 90) refreshJira = true;
+                if (opened == "meet" && (DateTime.UtcNow - calendarAt).TotalMinutes > 5) refreshCalendar = true;
+            }
+            if (reposOnOpen && !refreshRepos && t % 60 != 0)
+                Safe(() => Prof.Time("repos: git status de cada repo", () => repos = LoadRepos(false)));
             if (t % 60 == 0 || refreshRepos) { bool force = refreshRepos; refreshRepos = false; Safe(() => Prof.Time("repos: git status de cada repo", () => repos = LoadRepos(force))); }
             Safe(() => Prof.Time("cpu: contador de utilidad", SampleUtility));
             string shown = popupKey;
@@ -3731,6 +3746,7 @@ class MonitorForm : Form
                 loadingJira = true;
                 Safe(() => Prof.Time("jira: consulta", () => jira = LoadJira()));
                 loadingJira = false;
+                jiraAt = DateTime.UtcNow;
                 if (jira.Error != before) Program.Log(jira.Error != "" ? "Jira: " + jira.Error : "Jira: conectado (" + jira.Issues.Count + " tickets)");
             }
             if (t % 600 == 0 || refreshCalendar || (t % 30 == 0 && calendarError != ""))
@@ -3740,6 +3756,7 @@ class MonitorForm : Form
                 loadingCalendar = true;
                 Safe(() => Prof.Time("calendario: consulta", LoadCalendar));
                 loadingCalendar = false;
+                calendarAt = DateTime.UtcNow;
                 if (calendarError != before) Program.Log(calendarError != "" ? "Calendario: " + calendarError : "Calendario: conectado (" + meetings.Count + " eventos)");
             }
             Thread.Sleep(1000);
