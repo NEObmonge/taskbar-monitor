@@ -405,6 +405,52 @@ static class Native
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr h, ref PROCESS_MEMORY_COUNTERS_EX2 c, uint size);
 
+    [DllImport("ntdll.dll")]
+    static extern int NtQuerySystemInformation(int infoClass, IntPtr buffer, int length, out int returned);
+
+    public struct ProcTimes { public string Name; public long Cpu, Created; } // Cpu y Created en unidades de 100 ns
+
+    // Tiempo de CPU de todos los procesos de una sola vez, como el Administrador de tareas. Abrir cada proceso
+    // (Process.TotalProcessorTime) falla con los protegidos (antivirus, servicios del sistema) y su CPU no aparecía.
+    // null si no se puede (por ejemplo en 32 bits).
+    public static Dictionary<int, ProcTimes> AllProcessTimes()
+    {
+        if (IntPtr.Size != 8) return null;
+        int size = 1 << 20;
+        for (int attempt = 0; attempt < 4; attempt++, size *= 2)
+        {
+            IntPtr buf = Marshal.AllocHGlobal(size);
+            try
+            {
+                int got;
+                int status = NtQuerySystemInformation(5, buf, size, out got); // SystemProcessInformation
+                if (status == unchecked((int)0xC0000004)) continue;         // buffer chico: se reintenta
+                if (status != 0) return null;
+                var result = new Dictionary<int, ProcTimes>();
+                long offset = 0;
+                while (true)
+                {
+                    IntPtr e = new IntPtr(buf.ToInt64() + offset);
+                    int pid = (int)Marshal.ReadIntPtr(e, 80).ToInt64();
+                    if (pid != 0)
+                    {
+                        int len = Marshal.ReadInt16(e, 56);
+                        IntPtr name = Marshal.ReadIntPtr(e, 64);
+                        string n = name == IntPtr.Zero ? "System" : Marshal.PtrToStringUni(name, len / 2);
+                        if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) n = n.Substring(0, n.Length - 4);
+                        result[pid] = new ProcTimes { Name = n, Created = Marshal.ReadInt64(e, 32), Cpu = Marshal.ReadInt64(e, 40) + Marshal.ReadInt64(e, 48) };
+                    }
+                    int next = Marshal.ReadInt32(e, 0);
+                    if (next == 0) break;
+                    offset += next;
+                }
+                return result;
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        return null;
+    }
+
     // Memoria como la columna "Memoria" del Administrador de tareas: el conjunto de trabajo privado (sin las
     // páginas compartidas con otros procesos). -1 si no se puede leer.
     public static long PrivateWorkingSet(int pid)
@@ -2687,8 +2733,9 @@ class SettingsForm : Form
         };
         Row(card, "Conectar con Claude Code", "Agrega hooks en ~/.claude/settings.json para saber qué sesión trabaja, " +
             "te hizo una pregunta, pide permiso o terminó. Aplica a las sesiones que abras después.", claude);
-        ToggleRow(card, "Al quitar un chat, cerrar su ticket de Jira", "Si el nombre del chat trae una clave de Jira (por ejemplo NEO-123), " +
-            "la \"x\" de la tarjeta de Claude también cierra la pestaña de ese ticket en el navegador, si está abierta.", "CloseJiraTabOnHide");
+        ToggleRow(card, "Al quitar un chat o un worktree, cerrar su ticket de Jira", "Si el nombre del chat o la rama del worktree trae una clave " +
+            "de Jira (por ejemplo NEO-123), la \"x\" de la tarjeta de Claude y eliminar un worktree también cierran la pestaña de ese ticket " +
+            "en el navegador, si está abierta.", "CloseJiraTabOnHide");
         card.Finish();
 
         Section("Jira", null);
@@ -4069,6 +4116,10 @@ class MonitorForm : Form
                 lines.Add(PanelLine.Spark(cpuHist, phase));
                 foreach (var p in TopProcesses(key, x => x.Cpu))
                     lines.Add(PanelLine.Row(p.Name, p.Cpu.ToString("0.0") + "%").With(StopAction(p.Name)));
+                // Lo que no se le puede atribuir a un proceso (procesos que abren y cierran entre muestras,
+                // interrupciones y el propio Windows): así la lista cuadra con el total.
+                double unattributed = cpu - procs.Sum(x => x.Cpu);
+                if (unattributed >= 5) lines.Add(PanelLine.Muted("Procesos cortos y de Windows: " + unattributed.ToString("0") + "%"));
                 break;
 
             case "ram":
@@ -4468,6 +4519,12 @@ class MonitorForm : Form
             catch (Exception ex) { error = ex.Message; }
             Program.Log(error == "" ? "Worktree eliminado: " + r.Path : "No se pudo eliminar el worktree " + r.Path + ": " + error);
             if (error != "") Notice("wt", "No se pudo eliminar " + r.Name + ": " + Fmt.Cut(error.Replace("fatal: ", ""), 120));
+            else
+            {
+                // Igual que la "x" de Claude (mismo ajuste): cerrar la pestaña del ticket de Jira de su rama.
+                var k = Regex.Match(r.Branch ?? "", @"\b[A-Z][A-Z0-9]+-\d+\b", RegexOptions.IgnoreCase);
+                if (k.Success && Config.Flag("CloseJiraTabOnHide")) Safe(() => BrowserTabs.Close("[" + k.Value.ToUpperInvariant() + "]"));
+            }
             Safe(() => Prof.Time("repos: git status de cada repo", () => repos = LoadRepos(true))); // la línea desaparece en cuanto se elimina
             lock (removingWorktrees) removingWorktrees.Remove(r.Path);
         }) { IsBackground = true }.Start();
@@ -4560,6 +4617,27 @@ class MonitorForm : Form
         double elapsed = (now - prevSample).TotalMilliseconds * Environment.ProcessorCount;
         var current = new Dictionary<int, TimeSpan>();
         var byName = new Dictionary<string, ProcStat>(StringComparer.OrdinalIgnoreCase);
+        var all = Native.AllProcessTimes();
+        if (all != null)
+        {
+            long nowFt = now.ToFileTimeUtc(), prevFt = prevSample.ToFileTimeUtc();
+            foreach (var kv in all)
+            {
+                ProcStat s;
+                if (!byName.TryGetValue(kv.Value.Name, out s)) byName[kv.Value.Name] = s = new ProcStat { Name = kv.Value.Name };
+                long priv = Native.PrivateWorkingSet(kv.Key);
+                if (priv > 0) s.Mem += priv;
+                var used = TimeSpan.FromTicks(kv.Value.Cpu);
+                current[kv.Key] = used;
+                TimeSpan before;
+                // Un proceso que arrancó después de la muestra anterior (git, compiladores…) cuenta todo lo que usó.
+                if (!prevCpu.TryGetValue(kv.Key, out before)) before = kv.Value.Created >= prevFt ? TimeSpan.Zero : used;
+                if (elapsed > 0) s.Cpu += 100.0 * (used - before).TotalMilliseconds / elapsed * cpuScale; // misma escala que el total
+            }
+            prevCpu = current;
+            prevSample = now;
+            return byName.Values.ToList();
+        }
         foreach (var p in Process.GetProcesses())
             using (p)
             {
@@ -4573,7 +4651,11 @@ class MonitorForm : Form
                     var used = p.TotalProcessorTime;
                     current[p.Id] = used;
                     TimeSpan before;
-                    if (elapsed > 0 && prevCpu.TryGetValue(p.Id, out before))
+                    // Un proceso que arrancó después de la muestra anterior (git, compiladores…) cuenta todo lo que usó:
+                    // antes se ignoraba su primera muestra y los procesos cortos no aparecían nunca.
+                    if (!prevCpu.TryGetValue(p.Id, out before))
+                        try { before = p.StartTime.ToUniversalTime() >= prevSample ? TimeSpan.Zero : used; } catch { before = used; }
+                    if (elapsed > 0)
                         s.Cpu += 100.0 * (used - before).TotalMilliseconds / elapsed * cpuScale; // misma escala que el total
                 }
                 catch { }
