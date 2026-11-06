@@ -4309,7 +4309,7 @@ class MonitorForm : Form
                 break;
 
             case "wt":
-                lines.Add(PanelLine.Title("Repositorios"));
+                lines.Add(PanelLine.Title("Repositorios").With(RefreshAction(key)));
                 foreach (var r in repos)
                 {
                     var repo = r;
@@ -4450,8 +4450,11 @@ class MonitorForm : Form
         return new PanelAction
         {
             Id = "refresh:" + key, Icon = Icons.Refresh, Tip = "Actualizar ahora",
-            Busy = () => key == "jira" ? refreshJira || loadingJira : refreshCalendar || loadingCalendar,
-            Run = () => { if (key == "jira") refreshJira = true; else refreshCalendar = true; }
+            // Gira con cualquier actualización, también las automáticas, y mientras gira no se puede volver a presionar.
+            Busy = () => key == "jira" ? refreshJira || loadingJira
+                : key == "wt" ? refreshRepos || Thread.VolatileRead(ref reposLoading) > 0
+                : refreshCalendar || loadingCalendar,
+            Run = () => { if (key == "jira") refreshJira = true; else if (key == "wt") refreshRepos = true; else refreshCalendar = true; }
         };
     }
 
@@ -4755,7 +4758,17 @@ class MonitorForm : Form
     // Cada carpeta configurada puede ser un repositorio o contener varios. De cada repositorio se agregan también
     // sus worktrees, estén donde estén (git los conoce: "git worktree list").
     static bool forceRepos;
+    static int reposLoading; // > 0 mientras se leen los repos (el botón de actualizar gira)
+    static readonly object reposGate = new object();
+
     static List<RepoInfo> LoadRepos(bool force = false)
+    {
+        Interlocked.Increment(ref reposLoading);
+        try { lock (reposGate) return LoadReposNow(force); }
+        finally { Interlocked.Decrement(ref reposLoading); }
+    }
+
+    static List<RepoInfo> LoadReposNow(bool force)
     {
         forceRepos = force;
         var list = new List<RepoInfo>();
