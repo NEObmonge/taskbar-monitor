@@ -4116,10 +4116,6 @@ class MonitorForm : Form
                 lines.Add(PanelLine.Spark(cpuHist, phase));
                 foreach (var p in TopProcesses(key, x => x.Cpu))
                     lines.Add(PanelLine.Row(p.Name, p.Cpu.ToString("0.0") + "%").With(StopAction(p.Name)));
-                // Lo que no se le puede atribuir a un proceso (procesos que abren y cierran entre muestras,
-                // interrupciones y el propio Windows): así la lista cuadra con el total.
-                double unattributed = cpu - procs.Sum(x => x.Cpu);
-                if (unattributed >= 5) lines.Add(PanelLine.Muted("Procesos cortos y de Windows: " + unattributed.ToString("0") + "%"));
                 break;
 
             case "ram":
