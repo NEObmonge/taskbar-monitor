@@ -1972,6 +1972,7 @@ class PanelLine
     public K Kind;
     public string Left, Right;
     public List<KeyValuePair<string, Color>> Segments; // textos de colores a la derecha (por ejemplo ~3 +1 −2 ↑1)
+    public List<string> SegmentTips;                   // tooltip de cada uno
     public Color? LeftColor, RightColor;
     public float[] Data;
     public float Phase, Lo, Hi = 100;
@@ -2147,13 +2148,13 @@ class InfoPopup : Form
         float extra = buttons * 30 * S + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S) + (buttons > 0 ? 8 * S : 0);
         switch (l.Kind)
         {
-            case PanelLine.K.Title: return tw(l.Left, titleFont) + extra;
+            case PanelLine.K.Title: return tw(l.Left, titleFont) + 12 * S + extra;
             case PanelLine.K.Muted: return tw(l.Left, bodyFont);
             case PanelLine.K.Header: return tw(l.Left, headFont);
             case PanelLine.K.Row:
                 float pill = l.Segments != null ? l.Segments.Sum(x => tw(x.Key, pillFont) + 3 * S) + 8 * S
                     : string.IsNullOrEmpty(l.Right) ? 0 : tw(l.Right, pillFont) + 14 * S + 8 * S;
-                return (l.Check.HasValue ? 24 * S : 0) + tw(l.Left, l.Bold ? boldFont : bodyFont) + pill + extra;
+                return (l.Check.HasValue ? 24 * S : 0) + tw(l.Left, l.Bold ? boldFont : bodyFont) + 12 * S + pill + extra; // + el margen que agrega DrawString
             case PanelLine.K.Wrap: return tw(l.Left, bodyFont);
             default: return 0;
         }
@@ -2281,7 +2282,7 @@ class InfoPopup : Form
                         bool busy = act.IsBusy;
                         bool confirming = confirmId == act.Id || (busy && act.Confirm); // eliminar sigue en rojo mientras trabaja
                         bool hover = hoverId == act.Id && act.Enabled;
-                        float bw = 26 * S, bh = 22 * S;
+                        float bw = 22 * S, bh = 22 * S; // cuadrados, con las esquinas redondeadas
                         var br = new RectangleF(buttonRight - bw, y + (lh - bh) / 2, bw, bh);
                         buttonRight = br.Left - 4 * S;
                         using (var path = Native.RoundRect(br, 5 * S))
@@ -2344,6 +2345,8 @@ class InfoPopup : Form
                                     float sw = g.MeasureString(seg.Key, pillFont, PointF.Empty, segFmt).Width;
                                     sx -= sw;
                                     using (var sb = new SolidBrush(c(seg.Value))) g.DrawString(seg.Key, pillFont, sb, new RectangleF(sx, y, sw + 2 * S, lh), segFmt);
+                                    if (l.SegmentTips != null && k < l.SegmentTips.Count) // tooltip solo del valor bajo el mouse
+                                        textHits.Add(new KeyValuePair<RectangleF, string>(new RectangleF(sx - 3 * S, y, sw + 6 * S, lh), l.SegmentTips[k]));
                                     sx -= 7 * S;
                                 }
                                 rw = textRight - sx - 7 * S;
@@ -4438,7 +4441,9 @@ class MonitorForm : Form
                             Run = () => ToggleRepoMenu(repo)
                         })
                         .OnClick(new PanelAction { Id = "repo:" + r.Path, Run = () => GitHubDesktop.OpenRepo(repo.Path) });
-                    repoRow.Segments = GitSegments(r);
+                    List<string> segTips;
+                    repoRow.Segments = GitSegments(r, out segTips);
+                    repoRow.SegmentTips = segTips;
                     repoRow.Bold = string.Equals(viewingWorktree, r.Name, StringComparison.OrdinalIgnoreCase); // el seleccionado en GitHub Desktop
                     lines.Add(repoRow);
                 }
@@ -4475,17 +4480,24 @@ class MonitorForm : Form
     }
 
     // Estado como en git: ~modificados +nuevos −eliminados ?sin seguimiento, y ↑ commits sin push ↓ por bajar.
-    List<KeyValuePair<string, Color>> GitSegments(RepoInfo r)
+    List<KeyValuePair<string, Color>> GitSegments(RepoInfo r, out List<string> tips)
     {
         var list = new List<KeyValuePair<string, Color>>();
+        var t = new List<string>();
         Color muted = Color.FromArgb(150, lightTheme ? Color.Black : Color.White);
-        Action<int, string, Color> add = (n, sign, col) => { if (n > 0) list.Add(new KeyValuePair<string, Color>(sign + n, col)); };
-        add(r.Modified, "~", Color.FromArgb(199, 122, 18));
-        add(r.Added, "+", Color.FromArgb(47, 158, 68));
-        add(r.Deleted, "−", Color.FromArgb(214, 69, 61));
-        add(r.Untracked, "?", muted);
-        add(r.Ahead, "↑", muted);
-        add(r.Behind, "↓", muted);
+        Action<int, string, Color, string, string> add = (n, sign, col, one, many) =>
+        {
+            if (n <= 0) return;
+            list.Add(new KeyValuePair<string, Color>(sign + n, col));
+            t.Add(n == 1 ? one : n + " " + many);
+        };
+        add(r.Modified, "~", Color.FromArgb(199, 122, 18), "1 archivo modificado", "archivos modificados");
+        add(r.Added, "+", Color.FromArgb(47, 158, 68), "1 archivo nuevo", "archivos nuevos");
+        add(r.Deleted, "−", Color.FromArgb(214, 69, 61), "1 archivo eliminado", "archivos eliminados");
+        add(r.Untracked, "?", muted, "1 archivo sin seguimiento", "archivos sin seguimiento");
+        add(r.Ahead, "↑", muted, "1 commit sin push", "commits sin push");
+        add(r.Behind, "↓", muted, "1 commit por bajar del remoto", "commits por bajar del remoto");
+        tips = t;
         return list;
     }
 
