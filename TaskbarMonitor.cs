@@ -4460,10 +4460,7 @@ class MonitorForm : Form
         if (jira != null) item("jira", jira.Tip, jira.Run);
         item("folder", "Abrir carpeta", () => Native.Open(r.Path));
         item("term", "Abrir terminal", () => OpenTerminal(r.Path));
-        string sln = FindSolution(r.Path);
-        if (sln != null) item("vs", "Abrir " + Path.GetFileName(sln), () => Native.Open(sln));
         item("copy-path", "Copiar ruta", () => Clipboard.SetText(r.Path));
-        if (r.Branch != "") item("copy-branch", "Copiar rama", () => Clipboard.SetText(r.Branch));
         if (r.IsWorktree)
         {
             bool confirming = confirmDelete == r.Path;
@@ -4485,23 +4482,6 @@ class MonitorForm : Form
             lines.Add(del);
         }
         return lines;
-    }
-
-    // La solución de Visual Studio en la raíz del repo (o un nivel abajo).
-    static string FindSolution(string dir)
-    {
-        try
-        {
-            var top = Directory.GetFiles(dir, "*.sln");
-            if (top.Length > 0) return top[0];
-            foreach (var sub in Directory.GetDirectories(dir))
-            {
-                var inner = Directory.GetFiles(sub, "*.sln");
-                if (inner.Length > 0) return inner[0];
-            }
-        }
-        catch { }
-        return null;
     }
 
     static void OpenTerminal(string dir)
