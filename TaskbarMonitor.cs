@@ -4455,7 +4455,6 @@ class MonitorForm : Form
         if (r == null) return lines;
         Action<string, string, Action> item = (id, text, run) =>
             lines.Add(PanelLine.Row(text, "").OnClick(new PanelAction { Id = "rm:" + id, Run = () => { menu.Close(false); Safe(run); } }));
-        item("gh", "Abrir en GitHub Desktop", () => GitHubDesktop.OpenRepo(r.Path));
         var jira = OpenJiraAction(r.Branch, "x");
         if (jira != null) item("jira", jira.Tip, jira.Run);
         item("folder", "Abrir carpeta", () => Native.Open(r.Path));
