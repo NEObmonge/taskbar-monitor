@@ -4385,7 +4385,7 @@ class MonitorForm : Form
                 {
                     var repo = r;
                     var repoRow = PanelLine.Row(r.Name + (r.Branch != "" ? " · " + r.Branch : ""),
-                        r.Changes == 0 ? "limpio" : r.Changes == 1 ? "1 cambio" : r.Changes + " cambios",
+                        r.Changes == 0 ? "" : r.Changes == 1 ? "1 cambio" : r.Changes + " cambios",
                         r.Changes > 0 ? Warn : (Color?)null)
                         // Sus opciones van en el menú de tres puntos; gira mientras se elimina el worktree.
                         .With(new PanelAction
