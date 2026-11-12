@@ -4237,7 +4237,7 @@ class MonitorForm : Form
                 {
                     // La reunión en curso o que empieza en 5 minutos o menos, en detalle.
                     lines.Add(PanelLine.Row(m.Title, "").With(JoinAction(m)));
-                    lines.Add(PanelLine.Row("Horario", m.Start.ToString("HH:mm") + " – " + m.End.ToString("HH:mm")));
+                    lines.Add(PanelLine.Row("Horario", m.Start.ToString("t", System.Globalization.CultureInfo.CurrentCulture) + " – " + m.End.ToString("t", System.Globalization.CultureInfo.CurrentCulture)));
                     lines.Add(inProgress ? PanelLine.Row("Termina en", Fmt.Until(m.End - now), Blue)
                                          : PanelLine.Row("Empieza en", Fmt.Until(m.Start - now), m.Start - now <= TimeSpan.FromMinutes(5) ? Warn : (Color?)null));
                 }
@@ -4246,8 +4246,8 @@ class MonitorForm : Form
                 {
                     if (m != null) lines.Add(PanelLine.Header("Resto del día"));
                     foreach (var x in rest.Take(8))
-                        lines.Add(PanelLine.Row(x.Start.ToString("HH:mm") + "  " + x.Title,
-                                calDay != 0 ? x.End.ToString("HH:mm") : x.Start > now ? "en " + Fmt.Until(x.Start - now) : "en curso",
+                        lines.Add(PanelLine.Row(x.Start.ToString("t", System.Globalization.CultureInfo.CurrentCulture) + "  " + x.Title,
+                                calDay != 0 ? x.End.ToString("t", System.Globalization.CultureInfo.CurrentCulture) : x.Start > now ? "en " + Fmt.Until(x.Start - now) : "en curso",
                                 calDay == 0 && x.Start <= now ? Blue : (Color?)null)
                             .With(JoinAction(x)));
                 }

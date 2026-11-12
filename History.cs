@@ -133,9 +133,9 @@ static class History
             var peakRam = rows.OrderByDescending(r => r.Ram).First();
             t.AppendLine().AppendLine("RESUMEN");
             t.AppendLine("  CPU      promedio " + rows.Average(r => r.Cpu).ToString("0") + "% · máximo " + peakCpu.CpuMax.ToString("0") + "% a las " +
-                peakCpu.Time.ToString("HH:mm") + " · sobre 90%: " + Hours(rows.Count(r => r.Cpu >= 90) / 60.0));
+                peakCpu.Time.ToString("t", System.Globalization.CultureInfo.CurrentCulture) + " · sobre 90%: " + Hours(rows.Count(r => r.Cpu >= 90) / 60.0));
             t.AppendLine("  Memoria  promedio " + rows.Average(r => r.Ram).ToString("0") + "% · máximo " + peakRam.Ram.ToString("0") + "% a las " +
-                peakRam.Time.ToString("HH:mm") + " (" + peakRam.RamGb.ToString("0.0") + " de " + ramTotalGb.ToString("0.0") + " GB)");
+                peakRam.Time.ToString("t", System.Globalization.CultureInfo.CurrentCulture) + " (" + peakRam.RamGb.ToString("0.0") + " de " + ramTotalGb.ToString("0.0") + " GB)");
 
             t.AppendLine().AppendLine("POR HORA");
             t.AppendLine("  Hora    CPU prom  CPU máx  Memoria  Proceso con más CPU");
@@ -143,7 +143,7 @@ static class History
             {
                 var topProc = hour.SelectMany(r => r.TopCpu).GroupBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
                     .OrderByDescending(g => g.Sum(p => p.Value)).Select(g => g.Key + " (" + (g.Sum(p => p.Value) / hour.Count()).ToString("0") + "%)").FirstOrDefault() ?? "";
-                t.AppendLine("  " + hour.Key.ToString("HH:mm") + "   " + Pad(hour.Average(r => r.Cpu).ToString("0") + "%", 8) + "  " +
+                t.AppendLine("  " + hour.Key.ToString("t", System.Globalization.CultureInfo.CurrentCulture) + "   " + Pad(hour.Average(r => r.Cpu).ToString("0") + "%", 8) + "  " +
                     Pad(hour.Max(r => r.CpuMax).ToString("0") + "%", 7) + "  " + Pad(hour.Average(r => r.Ram).ToString("0") + "%", 7) + "  " + topProc);
             }
 
