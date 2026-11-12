@@ -2778,11 +2778,11 @@ class SettingsForm : Form
         Section("Indicadores", null);
         var card = NewCard();
         ToggleRow(card, "Recursos", "Uso de CPU y RAM. Al pasar el mouse ves qué programas consumen más y puedes detenerlos.", "ShowResources");
-        ToggleRow(card, "Compilaciones", "Aparece mientras MSBuild compila: repositorio, rama y tiempo. Al terminar muestra si salió bien.", "ShowBuild");
+        ToggleRow(card, "Compilaciones", "Aparece mientras MSBuild compila: worktree, rama y tiempo. Al terminar muestra si salió bien.", "ShowBuild");
         ToggleRow(card, "Claude", "Aparece cuando tienes sesiones de Claude Code y avisa cuál te hizo una pregunta, pide permiso o terminó. " +
             "Requiere conectar Claude Code más abajo.", "ShowClaude");
         ToggleRow(card, "Jira", "Muestra cuántos tickets asignados tienes por hacer y te deja abrirlos.", "ShowJira");
-        ToggleRow(card, "Repositorios", "Avisa cuando un repositorio tiene cambios sin commit.", "ShowRepos");
+        ToggleRow(card, "Worktrees", "Avisa cuando un worktree tiene cambios sin commit.", "ShowRepos");
         ToggleRow(card, "Calendario", "Muestra cuánto falta para tu próxima reunión, desde una hora antes, y te deja unirte.", "ShowMeeting");
         card.Finish();
 
@@ -2827,8 +2827,8 @@ class SettingsForm : Form
         foreach (var f in new[] { jiraSite, jiraEmail, jiraToken }) f.Box.TextChanged += (o, e) => Restart(jiraDelay);
         jiraDelay.Tick += (o, e) => { jiraDelay.Stop(); ApplyJira(true); };
 
-        Section("Repositorios", "Agrega la carpeta del repositorio (donde está .git); sus worktrees aparecen solos, estén donde estén. " +
-            "También sirve una carpeta que contenga varios repositorios. Se usan para avisar cambios sin commit y para saber en qué repositorio corre una compilación.");
+        Section("Worktrees", "Agrega la carpeta del repositorio principal (donde está .git); todos sus worktrees aparecen solos, estén donde estén. " +
+            "También sirve una carpeta que contenga varios repositorios. Se usan para avisar cambios sin commit y para saber en qué worktree corre una compilación.");
         reposCard = NewCard();
         BuildRepos();
 
@@ -3368,7 +3368,7 @@ class SettingsForm : Form
         add.Location = new Point(reposCard.Pad, reposCard.Y + (h - add.Height) / 2);
         add.Click += (o, e) =>
         {
-            using (var dlg = new FolderBrowserDialog { Description = "Carpeta de repositorios" })
+            using (var dlg = new FolderBrowserDialog { Description = "Carpeta del repositorio principal" })
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 var list = RepoFolders();
@@ -3379,8 +3379,8 @@ class SettingsForm : Form
         reposCard.Controls.Add(add);
         reposCard.Y += h;
         reposCard.Separator();
-        Row(reposCard, "Al hacer clic en un repositorio, abrir", GitHubDesktop.Installed
-            ? "GitHub Desktop abre ese repositorio o worktree y lo deja seleccionado."
+        Row(reposCard, "Al hacer clic en un worktree, abrir", GitHubDesktop.Installed
+            ? "GitHub Desktop abre ese worktree y lo deja seleccionado."
             : "GitHub Desktop no está instalado en este equipo: se abre la carpeta.",
             Select(GitHubDesktop.ClickOptions, "RepoClick", "desktop", false));
         reposCard.Finish();
@@ -3973,7 +3973,7 @@ class MonitorForm : Form
                 return jira.Error != "" ? "Jira" : "Jira " + jira.ToDo;
             case "wt":
                 int n = repos.Count(r => r.Changes > 0);
-                return n == 1 ? "1 repo" : n + " repos";
+                return n == 1 ? "1 worktree" : n + " worktrees";
             default:
                 return "";
         }
@@ -4380,7 +4380,7 @@ class MonitorForm : Form
                 break;
 
             case "wt":
-                lines.Add(PanelLine.Title("Repositorios").With(RefreshAction(key)));
+                lines.Add(PanelLine.Title("Worktrees").With(RefreshAction(key)));
                 foreach (var r in repos)
                 {
                     var repo = r;

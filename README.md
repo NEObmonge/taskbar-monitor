@@ -9,7 +9,7 @@ indicadores que aparecen solo cuando hay algo que mostrar.
 | Compilaciones | Mientras corre MSBuild: repositorio, rama y tiempo; al terminar, si salió bien. | Carpeta del repositorio |
 | Claude | Sesiones de Claude Code y su estado (te pregunta, pide permiso, terminó, trabajando, error). Una sesión que terminó y ya abriste en la app de Claude deja de avisar, igual que el punto de la app. | La sesión más urgente en la app de Claude |
 | Jira | Tus tickets abiertos. Desde la tarjeta se elige cómo agruparlos y ordenarlos; clic en un ticket lo abre. | La dirección configurada (o tus tickets) |
-| Repositorios | Repos y worktrees con cambios sin commit. | Abre GitHub Desktop; en el panel, cada repo o worktree se abre en GitHub Desktop (o su carpeta, según Ajustes) |
+| Worktrees | Repos y worktrees con cambios sin commit. | Abre GitHub Desktop; en el panel, cada worktree se abre en GitHub Desktop (o su carpeta, según Ajustes) y su menú ⋯ tiene más opciones |
 | Calendario | Siempre al final. Muestra el nombre y los minutos de la reunión en curso o de la próxima hora. | Unirse a la reunión |
 
 Doble clic o clic derecho en el widget abre **Ajustes**, donde cada persona configura lo suyo. Todo se aplica al momento.
@@ -32,7 +32,7 @@ Las versiones nuevas llegan solas: la app revisa los releases de GitHub al abrir
 Las capturas son simuladas, con datos de ejemplo. Se generan con `tools\screenshots.cs` (compilarlo con `csc` y
 ejecutarlo con la carpeta de salida, por ejemplo `docs\screenshots`).
 
-**Barra de tareas** (claro y oscuro): CPU, RAM, Claude, Jira, repositorios y la próxima reunión.
+**Barra de tareas** (claro y oscuro): CPU, RAM, Claude, Jira, worktrees y la próxima reunión.
 
 ![Barra de tareas, tema claro](docs/screenshots/taskbar-claro.png)
 ![Barra de tareas, tema oscuro](docs/screenshots/taskbar-oscuro.png)
@@ -43,13 +43,13 @@ ejecutarlo con la carpeta de salida, por ejemplo `docs\screenshots`).
 | Claude | ![](docs/screenshots/panel-claude.png) | ![](docs/screenshots/panel-claude-oscuro.png) |
 | Jira | ![](docs/screenshots/panel-jira.png) | ![](docs/screenshots/panel-jira-oscuro.png) |
 | Calendario | ![](docs/screenshots/panel-calendario.png) | ![](docs/screenshots/panel-calendario-oscuro.png) |
-| Repositorios | ![](docs/screenshots/panel-repositorios.png) | ![](docs/screenshots/panel-repositorios-oscuro.png) |
+| Worktrees | ![](docs/screenshots/panel-repositorios.png) | ![](docs/screenshots/panel-repositorios-oscuro.png) |
 
 ## Requisitos
 
 - Windows 10 u 11.
 - .NET Framework 4.8 (viene con Windows).
-- Opcional: `git` en el PATH para el indicador de repositorios.
+- Opcional: `git` en el PATH para el indicador de worktrees.
 
 ## Compilar e instalar
 
@@ -75,7 +75,7 @@ Todo queda en `%LOCALAPPDATA%\TaskbarMonitor\config.ini`. El token de Jira y la 
 - **Claude Code:** el interruptor "Conectar con Claude Code" agrega hooks en `~/.claude/settings.json` sin tocar los que ya existan. Los hooks ejecutan `TaskbarMonitor.exe --claude-hook`, que guarda el estado de cada sesión en `%LOCALAPPDATA%\TaskbarMonitor\claude`. Si la app se mueve de carpeta, los hooks se reparan solos al arrancar.
 - **Calendario:** cuenta de Google (ver abajo) o la dirección secreta iCal de Google Calendar.
 - **Jira (Cloud):** sitio (`tuempresa` o `tuempresa.atlassian.net`), correo y [token de API](https://id.atlassian.com/manage-profile/security/api-tokens).
-- **Repositorios:** la carpeta de cada repositorio (donde está `.git`). Sus worktrees aparecen solos, estén donde estén. También sirve una carpeta que contenga varios repositorios.
+- **Worktrees:** la carpeta de cada repositorio principal (donde está `.git`). Sus worktrees aparecen solos, estén donde estén. También sirve una carpeta que contenga varios repositorios.
 
 Jira se actualiza cada 5 minutos y el calendario cada 10, o al instante con el botón de actualizar de su tarjeta.
 
@@ -118,5 +118,5 @@ La app lleva un registro en `%LOCALAPPDATA%\TaskbarMonitor\app.log`: arranque y 
 
 ## Créditos
 
-Los logos de Claude y Jira en la barra son de [Arcticons](https://github.com/Arcticons-Team/Arcticons) (CC BY-SA 4.0); el ícono de repositorios es de [Tabler Icons](https://tabler.io/icons) (MIT). Las marcas pertenecen a sus dueños.
+Los logos de Claude y Jira en la barra son de [Arcticons](https://github.com/Arcticons-Team/Arcticons) (CC BY-SA 4.0); el ícono de worktrees es de [Tabler Icons](https://tabler.io/icons) (MIT). Las marcas pertenecen a sus dueños.
 
