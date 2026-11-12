@@ -1914,7 +1914,34 @@ class BuildInfo
     public bool? Ok;
 }
 
-class RepoInfo { public string Name, Path, Branch; public int Changes; public bool IsWorktree; }
+class RepoInfo
+{
+    public string Name, Path, Branch;
+    public int Changes, Modified, Added, Deleted, Untracked, Ahead, Behind;
+    public bool IsWorktree;
+
+    // "git status --porcelain -b": la primera línea trae ahead/behind; las demás, un archivo con su código XY.
+    public void ParseStatus(string output)
+    {
+        foreach (var raw in output.Split('\n'))
+        {
+            string l = raw.TrimEnd('\r');
+            if (l.Length < 2) continue;
+            if (l.StartsWith("## "))
+            {
+                var m = Regex.Match(l, @"ahead (\d+)"); if (m.Success) Ahead = int.Parse(m.Groups[1].Value);
+                m = Regex.Match(l, @"behind (\d+)"); if (m.Success) Behind = int.Parse(m.Groups[1].Value);
+                continue;
+            }
+            string xy = l.Substring(0, 2);
+            Changes++;
+            if (xy == "??") Untracked++;
+            else if (xy.Contains('D')) Deleted++;
+            else if (xy.Contains('A')) Added++;
+            else Modified++;
+        }
+    }
+}
 #endregion
 
 #region Panel de detalle
@@ -1944,6 +1971,7 @@ class PanelLine
     public enum K { Title, Muted, Header, Row, Spark, Wrap }
     public K Kind;
     public string Left, Right;
+    public List<KeyValuePair<string, Color>> Segments; // textos de colores a la derecha (por ejemplo ~3 +1 −2 ↑1)
     public Color? LeftColor, RightColor;
     public float[] Data;
     public float Phase, Lo, Hi = 100;
@@ -2123,7 +2151,8 @@ class InfoPopup : Form
             case PanelLine.K.Muted: return tw(l.Left, bodyFont);
             case PanelLine.K.Header: return tw(l.Left, headFont);
             case PanelLine.K.Row:
-                float pill = string.IsNullOrEmpty(l.Right) ? 0 : tw(l.Right, pillFont) + 14 * S + 8 * S;
+                float pill = l.Segments != null ? l.Segments.Sum(x => tw(x.Key, pillFont) + 3 * S) + 8 * S
+                    : string.IsNullOrEmpty(l.Right) ? 0 : tw(l.Right, pillFont) + 14 * S + 8 * S;
                 return (l.Check.HasValue ? 24 * S : 0) + tw(l.Left, l.Bold ? boldFont : bodyFont) + pill + extra;
             case PanelLine.K.Wrap: return tw(l.Left, bodyFont);
             default: return 0;
@@ -2304,7 +2333,22 @@ class InfoPopup : Form
                             break;
                         case PanelLine.K.Row:
                             float rw = 0;
-                            if (!string.IsNullOrEmpty(l.Right))
+                            if (l.Segments != null && l.Segments.Count > 0)
+                            {
+                                // De derecha a izquierda, separados por un espacio corto.
+                                var segFmt = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                                float sx = textRight;
+                                for (int k = l.Segments.Count - 1; k >= 0; k--)
+                                {
+                                    var seg = l.Segments[k];
+                                    float sw = g.MeasureString(seg.Key, pillFont, PointF.Empty, segFmt).Width;
+                                    sx -= sw;
+                                    using (var sb = new SolidBrush(c(seg.Value))) g.DrawString(seg.Key, pillFont, sb, new RectangleF(sx, y, sw + 2 * S, lh), segFmt);
+                                    sx -= 7 * S;
+                                }
+                                rw = textRight - sx - 7 * S;
+                            }
+                            else if (!string.IsNullOrEmpty(l.Right))
                             {
                                 // Etiqueta: fondo con un tono claro del color y el texto en su tono fuerte.
                                 bool tinted = l.RightColor.HasValue;
@@ -4384,9 +4428,7 @@ class MonitorForm : Form
                 foreach (var r in repos)
                 {
                     var repo = r;
-                    var repoRow = PanelLine.Row(r.Name + (r.Branch != "" ? " · " + r.Branch : ""),
-                        r.Changes == 0 ? "" : r.Changes == 1 ? "1 cambio" : r.Changes + " cambios",
-                        r.Changes > 0 ? Warn : (Color?)null)
+                    var repoRow = PanelLine.Row(r.Name + (r.Branch != "" ? " · " + r.Branch : ""), "")
                         // Sus opciones van en el menú de tres puntos; gira mientras se elimina el worktree.
                         .With(new PanelAction
                         {
@@ -4396,6 +4438,7 @@ class MonitorForm : Form
                             Run = () => ToggleRepoMenu(repo)
                         })
                         .OnClick(new PanelAction { Id = "repo:" + r.Path, Run = () => GitHubDesktop.OpenRepo(repo.Path) });
+                    repoRow.Segments = GitSegments(r);
                     repoRow.Bold = string.Equals(viewingWorktree, r.Name, StringComparison.OrdinalIgnoreCase); // el seleccionado en GitHub Desktop
                     lines.Add(repoRow);
                 }
@@ -4429,6 +4472,21 @@ class MonitorForm : Form
         menu.Light = lightTheme;
         // Alineado al borde derecho del botón, justo debajo.
         menu.OpenFor("jira-menu", new Rectangle(button.Value.Right - (int)(220 * scale), button.Value.Top, (int)(220 * scale), button.Value.Height), Native.ABE_TOP);
+    }
+
+    // Estado como en git: ~modificados +nuevos −eliminados ?sin seguimiento, y ↑ commits sin push ↓ por bajar.
+    List<KeyValuePair<string, Color>> GitSegments(RepoInfo r)
+    {
+        var list = new List<KeyValuePair<string, Color>>();
+        Color muted = Color.FromArgb(150, lightTheme ? Color.Black : Color.White);
+        Action<int, string, Color> add = (n, sign, col) => { if (n > 0) list.Add(new KeyValuePair<string, Color>(sign + n, col)); };
+        add(r.Modified, "~", Color.FromArgb(199, 122, 18));
+        add(r.Added, "+", Color.FromArgb(47, 158, 68));
+        add(r.Deleted, "−", Color.FromArgb(214, 69, 61));
+        add(r.Untracked, "?", muted);
+        add(r.Ahead, "↑", muted);
+        add(r.Behind, "↓", muted);
+        return list;
     }
 
     // Menú de tres puntos de un repositorio o worktree, alineado bajo su botón.
@@ -4917,9 +4975,9 @@ class MonitorForm : Form
                         Name = Path.GetFileName(full),
                         Path = full,
                         Branch = Git(full, "branch --show-current").Trim(),
-                        Changes = Git(full, "status --porcelain").Split('\n').Count(l => l.Trim() != ""),
                         IsWorktree = File.Exists(Path.Combine(full, ".git")) // en un worktree, .git es un archivo
                     };
+                    info.ParseStatus(Git(full, "status --porcelain -b"));
                     repoCache[full] = new RepoCache { Sig = sig, At = DateTime.UtcNow, Info = info };
                     list.Add(info);
                 }
@@ -4953,7 +5011,9 @@ class MonitorForm : Form
     static string RepoSignature(string dir)
     {
         string gd = GitDir(dir);
-        return Stamp(Path.Combine(gd, "index")) + "|" + Stamp(Path.Combine(gd, "HEAD"));
+        // FETCH_HEAD (en la carpeta común) cambia al bajar del remoto: así se actualizan ↑ y ↓.
+        string common = Path.GetFileName(Path.GetDirectoryName(gd)) == "worktrees" ? Path.GetDirectoryName(Path.GetDirectoryName(gd)) : gd;
+        return Stamp(Path.Combine(gd, "index")) + "|" + Stamp(Path.Combine(gd, "HEAD")) + "|" + Stamp(Path.Combine(common, "FETCH_HEAD"));
     }
 
     // "git worktree list" solo se vuelve a correr cuando cambia la carpeta .git\worktrees (se agregó o quitó uno).
