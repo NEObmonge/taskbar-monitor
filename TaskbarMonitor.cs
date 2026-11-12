@@ -2146,7 +2146,7 @@ class InfoPopup : Form
         Func<string, Font, float> tw = (t, f) => string.IsNullOrEmpty(t) ? 0 : g.MeasureString(t, f, PointF.Empty, typo).Width + 4 * S;
         int buttons = l.Kind == PanelLine.K.Title || l.Kind == PanelLine.K.Row ? l.AllButtons.Count() : 0;
         // Los botones llegan hasta Inset (6 px dentro del margen del texto): 22 px cada uno y 4 entre ellos.
-        float extra = (buttons > 0 ? buttons * 26 * S - (Pad - Inset) + 10 * S : 0) + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S);
+        float extra = (buttons > 0 ? buttons * (Ctl + 4 * S) - (Pad - Inset) + 10 * S : 0) + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S);
         switch (l.Kind)
         {
             case PanelLine.K.Title: return tw(l.Left, titleFont) + 12 * S + extra;
@@ -2168,7 +2168,10 @@ class InfoPopup : Form
     // Redondeo concéntrico: el de la tarjeta es el de los controles más su distancia al borde, así la curva del
     // hover sigue a la de la tarjeta a la misma distancia en todo su recorrido.
     float CardRadius { get { return Inset + ControlRadius; } }
-    float ControlRadius { get { return 6 * S; } }
+    // Tres niveles concéntricos: etiqueta (radio 4) a 6 px dentro del hover (radio 10) a 8 px dentro de la tarjeta (18).
+    float TagRadius { get { return 4 * S; } }
+    float ControlRadius { get { return TagRadius + 6 * S; } }
+    float Ctl { get { return 30 * S; } } // alto de fila, de los botones (cuadrados) y de su hover
     const int HoverAlpha = 16; // el mismo fondo de hover para filas, opciones de menú y botones
 
     SizeF Measure(List<PanelLine> lines, out float[] heights)
@@ -2188,10 +2191,10 @@ class InfoPopup : Form
                 var l = lines[i];
                 switch (l.Kind)
                 {
-                    case PanelLine.K.Title: heights[i] = 26 * S; break;
+                    case PanelLine.K.Title: heights[i] = Ctl; break;
                     case PanelLine.K.Muted: heights[i] = 19 * S; break;
                     case PanelLine.K.Header: heights[i] = (i == 0 ? 0 : 10 * S) + 19 * S; break;
-                    case PanelLine.K.Row: heights[i] = 24 * S; break;
+                    case PanelLine.K.Row: heights[i] = Ctl; break;
                     case PanelLine.K.Spark: heights[i] = 46 * S; break;
                     default: heights[i] = g.MeasureString(l.Left, bodyFont, (int)inner).Height + 4 * S; break;
                 }
@@ -2202,7 +2205,7 @@ class InfoPopup : Form
         Func<PanelLine, bool> lit = l => l.RowAct != null || ((l.Kind == PanelLine.K.Row || l.Kind == PanelLine.K.Title) && l.AllButtons.Any());
         // El borde de lo que se ilumina (fila completa, o un botón de 22 px centrado en su línea) queda a Inset.
         var hs = heights;
-        Func<int, float> edgePad = i => !lit(lines[i]) ? Pad : lines[i].RowAct != null ? Inset : Inset - (hs[i] - 22 * S) / 2;
+        Func<int, float> edgePad = i => !lit(lines[i]) ? Pad : lines[i].RowAct != null ? Inset : Inset - (hs[i] - Ctl) / 2;
         topPad = lines.Count > 0 ? edgePad(0) : Pad;
         bottomPad = lines.Count > 0 ? edgePad(lines.Count - 1) : Pad;
         return new SizeF(PanelWidth, topPad + bottomPad + heights.Sum());
@@ -2299,7 +2302,7 @@ class InfoPopup : Form
                         // Las líneas de un mismo elemento comparten Id, así el fondo de hover las cubre juntas.
                         // Llega hasta antes de los botones: pasar sobre un botón no ilumina la línea.
                         int buttons = l.Kind == PanelLine.K.Title || l.Kind == PanelLine.K.Row ? l.AllButtons.Count() : 0;
-                        float rowRight = w - Inset - (buttons > 0 ? buttons * 26 * S : 0); // termina 4 px antes del primer botón
+                        float rowRight = w - Inset - (buttons > 0 ? buttons * (Ctl + 4 * S) : 0); // termina 4 px antes del primer botón
                         var row = new RectangleF(Inset, y, rowRight - Inset, lh);
                         if (Hov(l.RowAct.Id))
                             using (var path = Native.RoundRect(row, ControlRadius))
@@ -2314,7 +2317,7 @@ class InfoPopup : Form
                         bool busy = act.IsBusy;
                         bool confirming = confirmId == act.Id || (busy && act.Confirm); // eliminar sigue en rojo mientras trabaja
                         bool hover = Hov(act.Id) && act.Enabled;
-                        float bw = 22 * S, bh = 22 * S; // cuadrados, con las esquinas redondeadas
+                        float bw = Ctl, bh = Ctl; // cuadrados, con las esquinas redondeadas
                         var br = new RectangleF(buttonRight - bw, y + (lh - bh) / 2, bw, bh);
                         buttonRight = br.Left - 4 * S;
                         using (var path = Native.RoundRect(br, ControlRadius))
@@ -2396,7 +2399,7 @@ class InfoPopup : Form
                                 float ph = 18 * S;
                                 rw = Math.Min(g.MeasureString(l.Right, pillFont, PointF.Empty, StringFormat.GenericTypographic).Width + 14 * S, avail * 0.6f);
                                 var pr = new RectangleF(textRight - rw, y + (lh - ph) / 2, rw, ph);
-                                using (var path = Native.RoundRect(pr, ControlRadius)) // mismo redondeo que botones y hover
+                                using (var path = Native.RoundRect(pr, TagRadius)) // 6 px dentro del hover: radio concéntrico
                                 using (var b = new SolidBrush(c(pillBg))) g.FillPath(b, path);
                                 var pillFmt = new StringFormat(StringFormat.GenericTypographic)
                                 {
