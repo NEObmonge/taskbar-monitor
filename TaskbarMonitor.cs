@@ -2149,15 +2149,15 @@ class InfoPopup : Form
     float panelWidth = 320;
     float PanelWidth { get { return panelWidth; } }
     bool IsMenu { get { return Key != null && Key.EndsWith("-menu") || Key != null && Key.StartsWith("repo-menu:"); } }
-    float MinWidth { get { return (IsMenu ? 220 : 240) * S; } }
-    float MaxWidth { get { return (IsMenu ? 220 : 480) * S; } }
+    float MinWidth { get { return (Key == "ctx" ? 160 : IsMenu ? 220 : 240) * S; } }
+    float MaxWidth { get { return (Key == "ctx" ? 360 : IsMenu ? 220 : 480) * S; } }
 
     // Lo que necesita una línea para verse completa (texto, etiqueta y botones).
     float NaturalWidth(Graphics g, PanelLine l)
     {
         var typo = StringFormat.GenericTypographic;
         Func<string, Font, float> tw = (t, f) => string.IsNullOrEmpty(t) ? 0 : g.MeasureString(t, f, PointF.Empty, typo).Width + 4 * S;
-        int buttons = l.Kind == PanelLine.K.Title || l.Kind == PanelLine.K.Row ? l.AllButtons.Count() : 0;
+        int buttons = l.Kind == PanelLine.K.Title ? l.AllButtons.Count() : 0; // las filas no muestran botones (clic derecho)
         // Los botones llegan hasta Inset (6 px dentro del margen del texto): 22 px cada uno y 4 entre ellos.
         float extra = (buttons > 0 ? buttons * Ctl + 4 * S - (Pad - Inset) + 10 * S : 0) + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S);
         switch (l.Kind)
@@ -2217,7 +2217,7 @@ class InfoPopup : Form
         }
         // Arriba y abajo: si la primera o la última línea se ilumina al pasar el mouse, su fondo queda a Inset del borde,
         // igual que a los lados; si no, el texto queda a Pad.
-        Func<PanelLine, bool> lit = l => l.RowAct != null || ((l.Kind == PanelLine.K.Row || l.Kind == PanelLine.K.Title) && l.AllButtons.Any());
+        Func<PanelLine, bool> lit = l => l.RowAct != null || (l.Kind == PanelLine.K.Title && l.AllButtons.Any());
         // El borde de lo que se ilumina (fila completa, o un botón de 22 px centrado en su línea) queda a Inset.
         var hs = heights;
         Func<int, float> edgePad = i => !lit(lines[i]) ? Pad : lines[i].RowAct != null ? Inset : Inset - (hs[i] - Ctl) / 2;
@@ -2318,6 +2318,7 @@ class InfoPopup : Form
                 RectangleF? tipAnchor = null;
                 string tipText = null;
                 textHits.Clear();
+                ctxHits.Clear();
                 // Texto recortado con "…": se guarda su zona para mostrarlo completo en un tooltip al pasar el mouse.
                 Action<string, Font, RectangleF> clipped = (text, font, area) =>
                 {
@@ -2331,11 +2332,24 @@ class InfoPopup : Form
                     float lh = heights[i], advance = lh;
                     if (i == 0 && headerH > 0) lh = Ctl; // el título se centra en su franja; lo demás es el espacio debajo
                     float textRight = pad + inner;
+                    // Las acciones de una fila van en su menú de clic derecho; si alguna está trabajando, un círculo
+                    // de carga al final de la fila lo indica.
+                    if (l.Kind == PanelLine.K.Row && l.AllButtons.Any())
+                    {
+                        ctxHits.Add(new KeyValuePair<RectangleF, List<PanelAction>>(new RectangleF(Inset, y, w - 2 * Inset, lh), l.AllButtons.ToList()));
+                        if (l.AllButtons.Any(a => a.IsBusy))
+                        {
+                            float d = 12 * S;
+                            var arc = new RectangleF(textRight - d, y + (lh - d) / 2, d, d);
+                            using (var p = new Pen(c(fg), 1.5f * S) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                                g.DrawArc(p, arc, (Environment.TickCount / 2) % 360, 270);
+                            textRight -= d + 8 * S;
+                        }
+                    }
                     if (l.RowAct != null)
                     {
                         // Las líneas de un mismo elemento comparten Id, así el fondo de hover las cubre juntas.
-                        // Llega hasta antes de los botones: pasar sobre un botón no ilumina la línea.
-                        int buttons = l.Kind == PanelLine.K.Title || l.Kind == PanelLine.K.Row ? l.AllButtons.Count() : 0;
+                        int buttons = l.Kind == PanelLine.K.Title ? l.AllButtons.Count() : 0;
                         float rowRight = w - Inset - (buttons > 0 ? buttons * Ctl + 4 * S : 0); // termina 4 px antes del primer botón
                         var row = new RectangleF(Inset, y, rowRight - Inset, lh);
                         if (Hov(l.RowAct.Id))
@@ -2347,7 +2361,7 @@ class InfoPopup : Form
                     // Botones de tamaño fijo, de derecha a izquierda: confirmar o pasar el mouse nunca mueve lo de alrededor.
                     foreach (var act in l.AllButtons)
                     {
-                        if (l.Kind != PanelLine.K.Title && l.Kind != PanelLine.K.Row) continue;
+                        if (l.Kind != PanelLine.K.Title) continue; // en las filas, las acciones están en el clic derecho
                         bool busy = act.IsBusy;
                         bool confirming = confirmId == act.Id || (busy && act.Confirm); // eliminar sigue en rojo mientras trabaja
                         bool hover = Hov(act.Id) && act.Enabled;
@@ -2377,7 +2391,7 @@ class InfoPopup : Form
                         // termina 4 px antes del botón: lo mismo que el texto a la izquierda (hover en 8, texto en 14).
                         textRight = br.Left - 10 * S;
                     }
-                    if (!string.IsNullOrEmpty(l.ButtonsLabel))
+                    if (!string.IsNullOrEmpty(l.ButtonsLabel) && l.Kind != PanelLine.K.Title)
                     {
                         // Medido y dibujado con el mismo formato tipográfico, para que no se recorte.
                         var labelFmt = new StringFormat(StringFormat.GenericTypographic)
@@ -2393,6 +2407,15 @@ class InfoPopup : Form
                     switch (l.Kind)
                     {
                         case PanelLine.K.Title:
+                            if (!string.IsNullOrEmpty(l.ButtonsLabel))
+                            {
+                                // Etiqueta junto al título (por ejemplo "Calendario  Hoy").
+                                var tf = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                                float tw0 = g.MeasureString(l.Left, titleFont, PointF.Empty, tf).Width;
+                                using (var b = new SolidBrush(c(l.LeftColor ?? fg))) g.DrawString(l.Left, titleFont, b, new RectangleF(pad, y, tw0 + 2 * S, lh), tf);
+                                using (var b = new SolidBrush(c(muted))) g.DrawString(l.ButtonsLabel, bodyFont, b, new RectangleF(pad + tw0 + 8 * S, y + 1 * S, avail, lh), tf);
+                                break;
+                            }
                             using (var b = new SolidBrush(c(l.LeftColor ?? fg))) g.DrawString(l.Left, titleFont, b, new RectangleF(pad, y, avail, lh), ellipsis);
                             clipped(l.Left, titleFont, new RectangleF(pad, y, avail, lh));
                             break;
@@ -2463,7 +2486,7 @@ class InfoPopup : Form
                                 {
                                     // Punto de estado como el de la app de Claude.
                                     // Sin estado que avisar: un punto tenue, para que no quede un hueco.
-                                    using (var db = new SolidBrush(c(l.Dot ?? Color.FromArgb(45, fg))))
+                                    using (var db = new SolidBrush(c(l.Dot ?? Color.FromArgb(Light ? 50 : 70, 43, 125, 233))))
                                             g.FillEllipse(db, lx, y + (lh - 8 * S) / 2, 8 * S, 8 * S);
                                     lx += 16 * S;
                                 }
@@ -2565,8 +2588,17 @@ class InfoPopup : Form
         lastMouse = new Point(-1, -1);
     }
 
+    readonly List<KeyValuePair<RectangleF, List<PanelAction>>> ctxHits = new List<KeyValuePair<RectangleF, List<PanelAction>>>();
+    public Action<List<PanelAction>, Point> ContextRequested; // clic derecho sobre una fila con acciones
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Right)
+        {
+            foreach (var h in ctxHits)
+                if (h.Key.Contains(e.Location) && ContextRequested != null) { ContextRequested(h.Value, PointToScreen(e.Location)); break; }
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
         // De atrás hacia adelante: un botón dentro de una fila clicable tiene prioridad sobre la fila.
         foreach (var h in Enumerable.Reverse(hits))
@@ -3610,7 +3642,8 @@ class MonitorForm : Form
         foreach (var k in Order) { presence[k] = k == "cpu" || k == "ram" ? 1 : 0; highlight[k] = 0; }
         popup.S = scale;
         popup.Source = Panel;
-        menu.Source = k => k == "jira-menu" ? JiraMenu() : k.StartsWith("repo-menu:") ? RepoMenu(k.Substring(10)) : null;
+        menu.Source = k => k == "jira-menu" ? JiraMenu() : k.StartsWith("repo-menu:") ? RepoMenu(k.Substring(10)) : k == "ctx" ? ContextMenuLines() : null;
+        popup.ContextRequested = OpenContextMenu;
         popup.Above = menu;
         RegisterStartup();
         Safe(Installer.Register); // aparece en Inicio y en Aplicaciones instaladas
@@ -3808,7 +3841,7 @@ class MonitorForm : Form
     {
         if (!popup.IsOpen) calDay = 0;
         popupKey = popup.IsOpen ? popup.Key : null;
-        if (menu.IsOpen && popup.Key != (menu.Key == "jira-menu" ? "jira" : "wt")) menu.Close(false);
+        if (menu.IsOpen && popup.Key != menuOwner) menu.Close(false);
         long idle, kernel, user;
         Native.GetSystemTimes(out idle, out kernel, out user);
         long total = (kernel - prevKernel) + (user - prevUser); // kernel incluye idle
@@ -4568,6 +4601,7 @@ class MonitorForm : Form
         if (menu.IsOpen) { menu.Close(false); return; }
         var button = popup.ButtonRect("jira-sort");
         if (!button.HasValue) return;
+        menuOwner = "jira";
         menu.S = scale;
         menu.Light = lightTheme;
         // Alineado al borde derecho del botón, justo debajo.
@@ -4596,6 +4630,54 @@ class MonitorForm : Form
         return list;
     }
 
+    string menuOwner;            // la tarjeta a la que pertenece el menú abierto
+    Point? ctxPoint;             // dónde se hizo el clic derecho
+    List<PanelAction> ctxActions = new List<PanelAction>();
+    string ctxConfirm;           // acción que espera el segundo clic
+
+    // Clic derecho sobre una fila: sus acciones en un menú junto al mouse. Un worktree abre su menú de siempre.
+    void OpenContextMenu(List<PanelAction> acts, Point at)
+    {
+        if (menu.IsOpen) menu.Close(false);
+        ctxPoint = at;
+        var more = acts.FirstOrDefault(a => a.Id.StartsWith("more:"));
+        if (more != null) { more.Run(); ctxPoint = null; return; }
+        ctxActions = acts;
+        ctxConfirm = null;
+        menuOwner = popup.Key;
+        menu.S = scale;
+        menu.Light = lightTheme;
+        menu.OpenFor("ctx", new Rectangle(at.X, at.Y - (int)(10 * scale), 1, 1), Native.ABE_TOP);
+        ctxPoint = null;
+    }
+
+    List<PanelLine> ContextMenuLines()
+    {
+        var lines = new List<PanelLine>();
+        foreach (var a in ctxActions)
+        {
+            var act = a;
+            bool confirming = ctxConfirm == act.Id;
+            var row = PanelLine.Row(confirming ? "Clic otra vez para confirmar" : act.Tip, "");
+            if (!act.Enabled) { row.LeftColor = Color.FromArgb(110, lightTheme ? Color.Black : Color.White); lines.Add(row); continue; }
+            if (act.Confirm) row.LeftColor = Color.FromArgb(226, 75, 74);
+            row.OnClick(new PanelAction
+            {
+                Id = "ctx:" + act.Id,
+                Run = () =>
+                {
+                    if (act.IsBusy) return;
+                    if (act.Confirm && ctxConfirm != act.Id) { ctxConfirm = act.Id; return; }
+                    ctxConfirm = null;
+                    menu.Close(false);
+                    Safe(act.Run);
+                }
+            });
+            lines.Add(row);
+        }
+        return lines;
+    }
+
     // Menú de tres puntos de un repositorio o worktree, alineado bajo su botón.
     void ToggleRepoMenu(RepoInfo r)
     {
@@ -4604,8 +4686,9 @@ class MonitorForm : Form
         if (menu.IsOpen) menu.Close(false);
         confirmDelete = null;
         if (same) return;
-        var button = popup.ButtonRect("more:" + r.Path);
+        var button = popup.ButtonRect("more:" + r.Path) ?? (ctxPoint.HasValue ? new Rectangle(ctxPoint.Value.X + (int)(220 * scale), ctxPoint.Value.Y - (int)(10 * scale), 1, 1) : (Rectangle?)null);
         if (!button.HasValue) return;
+        menuOwner = "wt";
         menu.S = scale;
         menu.Light = lightTheme;
         menu.OpenFor(key, new Rectangle(button.Value.Right - (int)(220 * scale), button.Value.Top, (int)(220 * scale), button.Value.Height), Native.ABE_TOP);
