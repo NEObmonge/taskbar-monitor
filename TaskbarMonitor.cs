@@ -1973,6 +1973,9 @@ class PanelLine
     public string Left, Right;
     public List<KeyValuePair<string, Color>> Segments; // textos de colores a la derecha (por ejemplo ~3 +1 −2 ↑1)
     public List<string> SegmentTips;                   // tooltip de cada uno
+    public bool DotSlot;                               // reserva a la izquierda el lugar de un punto de estado
+    public Color? Dot;                                 // el punto (sin punto si es null)
+    public bool PlainRight;                            // el texto de la derecha sin fondo de etiqueta
     public Color? LeftColor, RightColor;
     public float[] Data;
     public float Phase, Lo, Hi = 100;
@@ -2155,7 +2158,7 @@ class InfoPopup : Form
             case PanelLine.K.Row:
                 float pill = l.Segments != null ? l.Segments.Sum(x => tw(x.Key, pillFont) + 3 * S) + 8 * S
                     : string.IsNullOrEmpty(l.Right) ? 0 : tw(l.Right, pillFont) + 14 * S + 8 * S;
-                return (l.Check.HasValue ? 24 * S : 0) + tw(l.Left, l.Bold ? boldFont : bodyFont) + 12 * S + pill + extra; // + el margen que agrega DrawString
+                return (l.Check.HasValue ? 24 * S : 0) + (l.DotSlot ? 24 * S : 0) + tw(l.Left, l.Bold ? boldFont : bodyFont) + 12 * S + pill + extra; // + el margen que agrega DrawString
             case PanelLine.K.Wrap: return tw(l.Left, bodyFont);
             default: return 0;
         }
@@ -2409,6 +2412,14 @@ class InfoPopup : Form
                                 }
                                 rw = textRight - sx - 7 * S;
                             }
+                            else if (!string.IsNullOrEmpty(l.Right) && l.PlainRight)
+                            {
+                                var plainFmt = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
+                                rw = Math.Min(g.MeasureString(l.Right, bodyFont, PointF.Empty, plainFmt).Width + 2 * S, avail * 0.6f);
+                                var pr = new RectangleF(textRight - rw, y, rw, lh);
+                                using (var b = new SolidBrush(c(l.RightColor ?? muted))) g.DrawString(l.Right, bodyFont, b, pr, plainFmt);
+                                clipped(l.Right, bodyFont, pr);
+                            }
                             else if (!string.IsNullOrEmpty(l.Right))
                             {
                                 // Etiqueta: fondo con un tono claro del color y el texto en su tono fuerte.
@@ -2437,6 +2448,14 @@ class InfoPopup : Form
                                 {
                                     if (l.Check.Value) g.DrawString(Icons.Confirm, iconFont, b, new RectangleF(pad - 2 * S, y + 1, 18 * S, lh), center);
                                     lx += 24 * S;
+                                }
+                                if (l.DotSlot)
+                                {
+                                    // Punto de estado como el de la app de Claude.
+                                    if (l.Dot.HasValue)
+                                        using (var db = new SolidBrush(c(l.Dot.Value)))
+                                            g.FillEllipse(db, lx, y + (lh - 8 * S) / 2, 8 * S, 8 * S);
+                                    lx += 16 * S;
                                 }
                                 var leftRect = new RectangleF(lx, y, avail - rw - 8 * S - (lx - pad), lh);
                                 g.DrawString(l.Left, l.Bold ? boldFont : bodyFont, b, leftRect, ellipsis);
@@ -4387,7 +4406,9 @@ class MonitorForm : Form
                     };
                     // Si el nombre del chat trae una clave de Jira (NEO-123), un botón abre ese ticket.
                     var openJira = OpenJiraAction(s.Title, "jira-of:" + s.Id);
-                    var row = PanelLine.Row(s.Title, s.State == "terminó" ? "" : s.StateLabel, StateColor(s)).OnClick(open).With(hide, openJira); // terminó no lleva etiqueta
+                    var row = PanelLine.Row(s.Title, "").OnClick(open).With(hide, openJira);
+                    row.DotSlot = true;
+                    row.Dot = DotColor(s);
                     row.Bold = s.Open; // la que tienes abierta en Claude
                     lines.Add(row);
                     if (s.Detail != "" && (s.NeedsYou || s.State == "error"))
@@ -4466,8 +4487,10 @@ class MonitorForm : Form
                         shown++;
                         var i = issue;
                         // Si no se agrupa por estado, el estado va como etiqueta.
-                        var ticketRow = PanelLine.Row(i.Key + "  " + i.Summary, grouping == "status" ? "" : i.Status, i.Category == "new" ? Blue : (Color?)null)
+                        // Estado en texto tenue, sin el prefijo del área ("DEV: Programación" → "Programación").
+                        var ticketRow = PanelLine.Row(i.Key + "  " + i.Summary, grouping == "status" ? "" : Regex.Replace(i.Status, @"^[A-ZÁÉÍÓÚÑ]{2,6}\s*:\s*", ""), i.Category == "new" ? Blue : (Color?)null)
                             .OnClick(new PanelAction { Id = "jira:" + i.Key, Run = () => BrowserTabs.Open(j.Site + "/browse/" + i.Key, "[" + i.Key + "]") });
+                        ticketRow.PlainRight = true;
                         ticketRow.Bold = viewingJira.Contains(i.Key); // la pestaña que estás viendo en el navegador
                         lines.Add(ticketRow);
                     }
@@ -4816,6 +4839,18 @@ class MonitorForm : Form
         notice = text;
         noticeKey = key;
         noticeUntil = Environment.TickCount + 4000;
+    }
+
+    // Punto como en la app de Claude: ámbar si te espera, rojo error y azul terminó (si no los viste), gris
+    // trabajando; sin punto lo que ya viste.
+    static Color? DotColor(ClaudeSession s)
+    {
+        if (s.NeedsYou) return Clay;
+        if (s.State == "trabajando") return Color.FromArgb(128, 128, 128);
+        if (s.Seen) return null;
+        if (s.State == "error") return High;
+        if (s.State == "terminó") return Blue;
+        return null;
     }
 
     static Color StateColor(ClaudeSession s)
