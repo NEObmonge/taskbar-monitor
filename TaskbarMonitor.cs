@@ -2168,9 +2168,10 @@ class InfoPopup : Form
     // Redondeo concéntrico: el de la tarjeta es el de los controles más su distancia al borde, así la curva del
     // hover sigue a la de la tarjeta a la misma distancia en todo su recorrido.
     float CardRadius { get { return Inset + ControlRadius; } }
-    // Tres niveles concéntricos: etiqueta (radio 4) a 6 px dentro del hover (radio 10) a 8 px dentro de la tarjeta (18).
-    float TagRadius { get { return 4 * S; } }
-    float ControlRadius { get { return TagRadius + 6 * S; } }
+    // Redondeo por niveles: tarjeta 12, hover 12 − 8 = 4 (concéntrico); la etiqueta, a 6 px dentro del hover, quedaría
+    // en 0, así que se deja en 2 para que no se vea cuadrada.
+    float ControlRadius { get { return 4 * S; } }
+    float TagRadius { get { return 2 * S; } }
     float Ctl { get { return 30 * S; } } // alto de fila, de los botones (cuadrados) y de su hover
     const int HoverAlpha = 16; // el mismo fondo de hover para filas, opciones de menú y botones
 
