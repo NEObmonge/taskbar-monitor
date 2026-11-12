@@ -1932,6 +1932,7 @@ class PanelAction
 // Glifos de Segoe Fluent Icons / Segoe MDL2 Assets.
 static class Icons
 {
+    public const string More = "\uE712";
     public const string Download = "\uE896", Report = "\uE9F9", Delete = "\uE74D", Sort = "\uE8CB", Previous = "\uE76B", Next = "\uE76C";
     public const string Stop = "", Cancel = "", Open = "", Join = "",
                         Settings = "", Folder = "", Confirm = "",
@@ -2105,8 +2106,9 @@ class InfoPopup : Form
     // Ancho según el contenido, entre un mínimo y el de la tarjeta de Jira (480); el menú es fijo.
     float panelWidth = 320;
     float PanelWidth { get { return panelWidth; } }
-    float MinWidth { get { return (Key == "jira-menu" ? 220 : 240) * S; } }
-    float MaxWidth { get { return (Key == "jira-menu" ? 220 : 480) * S; } }
+    bool IsMenu { get { return Key != null && Key.EndsWith("-menu") || Key != null && Key.StartsWith("repo-menu:"); } }
+    float MinWidth { get { return (IsMenu ? 220 : 240) * S; } }
+    float MaxWidth { get { return (IsMenu ? 220 : 480) * S; } }
 
     // Lo que necesita una línea para verse completa (texto, etiqueta y botones).
     float NaturalWidth(Graphics g, PanelLine l)
@@ -3474,7 +3476,7 @@ class MonitorForm : Form
         foreach (var k in Order) { presence[k] = k == "cpu" || k == "ram" ? 1 : 0; highlight[k] = 0; }
         popup.S = scale;
         popup.Source = Panel;
-        menu.Source = k => JiraMenu();
+        menu.Source = k => k == "jira-menu" ? JiraMenu() : k.StartsWith("repo-menu:") ? RepoMenu(k.Substring(10)) : null;
         popup.Above = menu;
         RegisterStartup();
         Safe(Installer.Register); // aparece en Inicio y en Aplicaciones instaladas
@@ -3515,7 +3517,7 @@ class MonitorForm : Form
                     {
                         menu.S = scale; menu.Light = lightTheme;
                         Safe(() => SampleViewing(parts[0]));
-                        (parts[0] == "jira-menu" ? menu : popup).Snapshot(parts[0], parts[1]);
+                        (parts[0] == "jira-menu" || parts[0].StartsWith("repo-menu:") ? menu : popup).Snapshot(parts[0], parts[1]);
                     })));
                 }
                 catch { }
@@ -3668,7 +3670,7 @@ class MonitorForm : Form
     {
         if (!popup.IsOpen) calDay = 0;
         popupKey = popup.IsOpen ? popup.Key : null;
-        if (menu.IsOpen && popup.Key != "jira") menu.Close(false);
+        if (menu.IsOpen && popup.Key != (menu.Key == "jira-menu" ? "jira" : "wt")) menu.Close(false);
         long idle, kernel, user;
         Native.GetSystemTimes(out idle, out kernel, out user);
         long total = (kernel - prevKernel) + (user - prevUser); // kernel incluye idle
@@ -4385,16 +4387,14 @@ class MonitorForm : Form
                     var repoRow = PanelLine.Row(r.Name + (r.Branch != "" ? " · " + r.Branch : ""),
                         r.Changes == 0 ? "limpio" : r.Changes == 1 ? "1 cambio" : r.Changes + " cambios",
                         r.Changes > 0 ? Warn : (Color?)null)
-                        // Eliminar va siempre a la derecha, al final de los botones.
-                        .Buttons(new[] { !r.IsWorktree ? FolderAction(repo) : new PanelAction
-                              {
-                                  Id = "rmwt:" + r.Path, Icon = Icons.Delete, Confirm = true,
-                                  Tip = r.Changes == 0 ? "Eliminar worktree" : "Eliminar worktree y sus " + (r.Changes == 1 ? "1 cambio" : r.Changes + " cambios") + " sin commit",
-                                  Busy = () => { lock (removingWorktrees) return removingWorktrees.Contains(repo.Path); },
-                                  Run = () => RemoveWorktree(repo)
-                              },
-                              r.IsWorktree ? FolderAction(repo) : null,
-                              OpenJiraAction(r.Branch, "jira-of-repo:" + r.Path) }.Where(b => b != null).ToArray()) // la rama trae la clave (NEO-123)
+                        // Sus opciones van en el menú de tres puntos; gira mientras se elimina el worktree.
+                        .With(new PanelAction
+                        {
+                            Id = "more:" + r.Path, Icon = Icons.More, Tip = "Más opciones",
+                            Pressed = menu.IsOpen && menu.Key == "repo-menu:" + r.Path,
+                            Busy = () => { lock (removingWorktrees) return removingWorktrees.Contains(repo.Path); },
+                            Run = () => ToggleRepoMenu(repo)
+                        })
                         .OnClick(new PanelAction { Id = "repo:" + r.Path, Run = () => GitHubDesktop.OpenRepo(repo.Path) });
                     repoRow.Bold = string.Equals(viewingWorktree, r.Name, StringComparison.OrdinalIgnoreCase); // el seleccionado en GitHub Desktop
                     lines.Add(repoRow);
@@ -4429,6 +4429,85 @@ class MonitorForm : Form
         menu.Light = lightTheme;
         // Alineado al borde derecho del botón, justo debajo.
         menu.OpenFor("jira-menu", new Rectangle(button.Value.Right - (int)(220 * scale), button.Value.Top, (int)(220 * scale), button.Value.Height), Native.ABE_TOP);
+    }
+
+    // Menú de tres puntos de un repositorio o worktree, alineado bajo su botón.
+    void ToggleRepoMenu(RepoInfo r)
+    {
+        string key = "repo-menu:" + r.Path;
+        bool same = menu.IsOpen && menu.Key == key;
+        if (menu.IsOpen) menu.Close(false);
+        confirmDelete = null;
+        if (same) return;
+        var button = popup.ButtonRect("more:" + r.Path);
+        if (!button.HasValue) return;
+        menu.S = scale;
+        menu.Light = lightTheme;
+        menu.OpenFor(key, new Rectangle(button.Value.Right - (int)(220 * scale), button.Value.Top, (int)(220 * scale), button.Value.Height), Native.ABE_TOP);
+    }
+
+    string confirmDelete; // worktree que espera el segundo clic para eliminarse
+
+    List<PanelLine> RepoMenu(string path)
+    {
+        var lines = new List<PanelLine>();
+        var r = repos.FirstOrDefault(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (r == null) return lines;
+        Action<string, string, Action> item = (id, text, run) =>
+            lines.Add(PanelLine.Row(text, "").OnClick(new PanelAction { Id = "rm:" + id, Run = () => { menu.Close(false); Safe(run); } }));
+        item("gh", "Abrir en GitHub Desktop", () => GitHubDesktop.OpenRepo(r.Path));
+        var jira = OpenJiraAction(r.Branch, "x");
+        if (jira != null) item("jira", jira.Tip, jira.Run);
+        item("folder", "Abrir carpeta", () => Native.Open(r.Path));
+        item("term", "Abrir terminal", () => OpenTerminal(r.Path));
+        string sln = FindSolution(r.Path);
+        if (sln != null) item("vs", "Abrir " + Path.GetFileName(sln), () => Native.Open(sln));
+        item("copy-path", "Copiar ruta", () => Clipboard.SetText(r.Path));
+        if (r.Branch != "") item("copy-branch", "Copiar rama", () => Clipboard.SetText(r.Branch));
+        if (r.IsWorktree)
+        {
+            bool confirming = confirmDelete == r.Path;
+            // Los cambios sin commit que se perderían van en la etiqueta, para que el texto no se corte.
+            var del = PanelLine.Row(confirming ? "Clic otra vez para eliminar" : "Eliminar worktree",
+                r.Changes == 0 ? "" : r.Changes == 1 ? "1 cambio" : r.Changes + " cambios", r.Changes > 0 ? Warn : (Color?)null)
+                .OnClick(new PanelAction
+                {
+                    Id = "rm:delete",
+                    Run = () =>
+                    {
+                        if (confirmDelete != r.Path) { confirmDelete = r.Path; return; }
+                        confirmDelete = null;
+                        menu.Close(false);
+                        RemoveWorktree(r);
+                    }
+                });
+            del.LeftColor = Color.FromArgb(226, 75, 74);
+            lines.Add(del);
+        }
+        return lines;
+    }
+
+    // La solución de Visual Studio en la raíz del repo (o un nivel abajo).
+    static string FindSolution(string dir)
+    {
+        try
+        {
+            var top = Directory.GetFiles(dir, "*.sln");
+            if (top.Length > 0) return top[0];
+            foreach (var sub in Directory.GetDirectories(dir))
+            {
+                var inner = Directory.GetFiles(sub, "*.sln");
+                if (inner.Length > 0) return inner[0];
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    static void OpenTerminal(string dir)
+    {
+        try { Process.Start(new ProcessStartInfo("wt.exe", "-d \"" + dir + "\"") { UseShellExecute = true }); }
+        catch { Process.Start(new ProcessStartInfo("cmd.exe") { WorkingDirectory = dir, UseShellExecute = true }); }
     }
 
     List<PanelLine> JiraMenu()
