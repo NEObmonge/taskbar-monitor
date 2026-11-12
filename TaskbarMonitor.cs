@@ -1948,6 +1948,7 @@ class RepoInfo
 class PanelAction
 {
     public string Id, Icon, Tip;
+    public string Label; // texto corto para el menú de clic derecho (si no, se usa Tip)
     public Action Run;
     public bool Confirm;        // pide un segundo clic antes de ejecutar
     public bool Enabled = true; // deshabilitado se ve tenue y solo muestra su tooltip
@@ -1959,7 +1960,7 @@ class PanelAction
 // Glifos de Segoe Fluent Icons / Segoe MDL2 Assets.
 static class Icons
 {
-    public const string More = "\uE712";
+    public const string More = "\uE712", Terminal = "\uE756", Copy = "\uE8C8";
     public const string Download = "\uE896", Report = "\uE9F9", Delete = "\uE74D", Sort = "\uE8CB", Previous = "\uE76B", Next = "\uE76C";
     public const string Stop = "", Cancel = "", Open = "", Join = "",
                         Settings = "", Folder = "", Confirm = "",
@@ -1975,7 +1976,8 @@ class PanelLine
     public List<string> SegmentTips;                   // tooltip de cada uno
     public bool DotSlot;                               // reserva a la izquierda el lugar de un punto de estado
     public Color? Dot;                                 // el punto (sin punto si es null)
-    public bool PlainRight;                            // el texto de la derecha sin fondo de etiqueta
+    public bool PlainRight;
+    public string Icon;                                // ícono a la izquierda (opciones de menú)                            // el texto de la derecha sin fondo de etiqueta
     public Color? LeftColor, RightColor;
     public float[] Data;
     public float Phase, Lo, Hi = 100;
@@ -2168,7 +2170,7 @@ class InfoPopup : Form
             case PanelLine.K.Row:
                 float pill = l.Segments != null ? l.Segments.Sum(x => tw(x.Key, pillFont) + 3 * S) + 8 * S
                     : string.IsNullOrEmpty(l.Right) ? 0 : tw(l.Right, pillFont) + 14 * S + 8 * S;
-                return (l.Check.HasValue ? 24 * S : 0) + (l.DotSlot ? 24 * S : 0) + tw(l.Left, l.Bold ? boldFont : bodyFont) + 12 * S + pill + extra; // + el margen que agrega DrawString
+                return (l.Check.HasValue || l.Icon != null ? 24 * S : 0) + (l.DotSlot ? 24 * S : 0) + tw(l.Left, l.Bold ? boldFont : bodyFont) + 12 * S + pill + extra; // + el margen que agrega DrawString
             case PanelLine.K.Wrap: return tw(l.Left, bodyFont);
             default: return 0;
         }
@@ -2482,6 +2484,11 @@ class InfoPopup : Form
                                     if (l.Check.Value) g.DrawString(Icons.Confirm, iconFont, b, new RectangleF(pad - 2 * S, y + 1, 18 * S, lh), center);
                                     lx += 24 * S;
                                 }
+                                if (l.Icon != null)
+                                {
+                                    g.DrawString(l.Icon, iconFont, b, new RectangleF(lx - 2 * S, y + 1, 18 * S, lh), center);
+                                    lx += 24 * S;
+                                }
                                 if (l.DotSlot)
                                 {
                                     // Punto de estado como el de la app de Claude.
@@ -2589,14 +2596,19 @@ class InfoPopup : Form
     }
 
     readonly List<KeyValuePair<RectangleF, List<PanelAction>>> ctxHits = new List<KeyValuePair<RectangleF, List<PanelAction>>>();
-    public Action<List<PanelAction>, Point> ContextRequested; // clic derecho sobre una fila con acciones
+    public Action<List<PanelAction>, Point, Rectangle> ContextRequested; // clic derecho: acciones, mouse y la fila en pantalla
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         if (e.Button == MouseButtons.Right)
         {
             foreach (var h in ctxHits)
-                if (h.Key.Contains(e.Location) && ContextRequested != null) { ContextRequested(h.Value, PointToScreen(e.Location)); break; }
+                if (h.Key.Contains(e.Location) && ContextRequested != null)
+                {
+                    var tl = PointToScreen(new Point((int)h.Key.X, (int)h.Key.Y));
+                    ContextRequested(h.Value, PointToScreen(e.Location), new Rectangle(tl.X, tl.Y, (int)h.Key.Width, (int)h.Key.Height));
+                    break;
+                }
             return;
         }
         if (e.Button != MouseButtons.Left) return;
@@ -4402,7 +4414,7 @@ class MonitorForm : Form
                     var b = running[0];
                     lines.Add(PanelLine.Title("Compilando " + b.Repo).With(new PanelAction
                     {
-                        Id = "cancel:" + b.Pid, Icon = Icons.Cancel, Tip = "Cancelar compilación", Confirm = true, Run = () => CancelBuild(b)
+                        Id = "cancel:" + b.Pid, Icon = Icons.Cancel, Tip = "Cancelar compilación", Label = "Cancelar", Confirm = true, Run = () => CancelBuild(b)
                     }));
                     if (!string.IsNullOrEmpty(b.Branch)) lines.Add(PanelLine.Row("Rama", b.Branch));
                     if (!string.IsNullOrEmpty(b.Project)) lines.Add(PanelLine.Row("Proyecto", Path.GetFileName(b.Project)));
@@ -4437,7 +4449,7 @@ class MonitorForm : Form
                     var open = new PanelAction { Id = "session:" + s.Id, Run = () => OpenClaudeSession(session.Id) };
                     var hide = new PanelAction
                     {
-                        Id = "hide:" + s.Id, Icon = Icons.Cancel, Tip = "Quitar de la lista (vuelve si la sesión cambia)",
+                        Id = "hide:" + s.Id, Icon = Icons.Cancel, Tip = "Quitar de la lista (vuelve si la sesión cambia)", Label = "Quitar",
                         Run = () =>
                         {
                             Safe(() => ClaudeSession.Hide(session));
@@ -4590,7 +4602,7 @@ class MonitorForm : Form
         string ticket = key.Value.ToUpperInvariant();
         return new PanelAction
         {
-            Id = id, Icon = Icons.Open, Tip = "Abrir " + ticket + " en Jira",
+            Id = id, Icon = Icons.Open, Tip = "Abrir " + ticket + " en Jira", Label = "Abrir en Jira",
             Run = () => BrowserTabs.Open(site + "/browse/" + ticket, "[" + ticket + "]")
         };
     }
@@ -4632,14 +4644,17 @@ class MonitorForm : Form
 
     string menuOwner;            // la tarjeta a la que pertenece el menú abierto
     Point? ctxPoint;             // dónde se hizo el clic derecho
+    Rectangle ctxRow;            // la fila, en pantalla
     List<PanelAction> ctxActions = new List<PanelAction>();
     string ctxConfirm;           // acción que espera el segundo clic
 
     // Clic derecho sobre una fila: sus acciones en un menú junto al mouse. Un worktree abre su menú de siempre.
-    void OpenContextMenu(List<PanelAction> acts, Point at)
+    // El menú se abre debajo de la fila (o arriba si no cabe), alineado con el mouse: nunca la tapa.
+    void OpenContextMenu(List<PanelAction> acts, Point at, Rectangle rowRect)
     {
         if (menu.IsOpen) menu.Close(false);
         ctxPoint = at;
+        ctxRow = rowRect;
         var more = acts.FirstOrDefault(a => a.Id.StartsWith("more:"));
         if (more != null) { more.Run(); ctxPoint = null; return; }
         ctxActions = acts;
@@ -4647,7 +4662,7 @@ class MonitorForm : Form
         menuOwner = popup.Key;
         menu.S = scale;
         menu.Light = lightTheme;
-        menu.OpenFor("ctx", new Rectangle(at.X, at.Y - (int)(10 * scale), 1, 1), Native.ABE_TOP);
+        menu.OpenFor("ctx", new Rectangle(at.X, rowRect.Top - (int)(6 * scale), 1, rowRect.Height), Native.ABE_TOP);
         ctxPoint = null;
     }
 
@@ -4658,7 +4673,8 @@ class MonitorForm : Form
         {
             var act = a;
             bool confirming = ctxConfirm == act.Id;
-            var row = PanelLine.Row(confirming ? "Clic otra vez para confirmar" : act.Tip, "");
+            var row = PanelLine.Row(confirming ? "Confirmar" : act.Label ?? act.Tip, "");
+            row.Icon = confirming ? Icons.Confirm : act.Icon;
             if (!act.Enabled) { row.LeftColor = Color.FromArgb(110, lightTheme ? Color.Black : Color.White); lines.Add(row); continue; }
             if (act.Confirm) row.LeftColor = Color.FromArgb(226, 75, 74);
             row.OnClick(new PanelAction
@@ -4686,7 +4702,7 @@ class MonitorForm : Form
         if (menu.IsOpen) menu.Close(false);
         confirmDelete = null;
         if (same) return;
-        var button = popup.ButtonRect("more:" + r.Path) ?? (ctxPoint.HasValue ? new Rectangle(ctxPoint.Value.X + (int)(220 * scale), ctxPoint.Value.Y - (int)(10 * scale), 1, 1) : (Rectangle?)null);
+        var button = popup.ButtonRect("more:" + r.Path) ?? (ctxPoint.HasValue ? new Rectangle(ctxPoint.Value.X + (int)(220 * scale), ctxRow.Top - (int)(6 * scale), 1, ctxRow.Height) : (Rectangle?)null);
         if (!button.HasValue) return;
         menuOwner = "wt";
         menu.S = scale;
@@ -4701,18 +4717,22 @@ class MonitorForm : Form
         var lines = new List<PanelLine>();
         var r = repos.FirstOrDefault(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
         if (r == null) return lines;
-        Action<string, string, Action> item = (id, text, run) =>
-            lines.Add(PanelLine.Row(text, "").OnClick(new PanelAction { Id = "rm:" + id, Run = () => { menu.Close(false); Safe(run); } }));
+        Action<string, string, string, Action> item = (id, icon, text, run) =>
+        {
+            var row = PanelLine.Row(text, "").OnClick(new PanelAction { Id = "rm:" + id, Run = () => { menu.Close(false); Safe(run); } });
+            row.Icon = icon;
+            lines.Add(row);
+        };
         var jira = OpenJiraAction(r.Branch, "x");
-        if (jira != null) item("jira", jira.Tip, jira.Run);
-        item("folder", "Abrir carpeta", () => Native.Open(r.Path));
-        item("term", "Abrir terminal", () => OpenTerminal(r.Path));
-        item("copy-path", "Copiar ruta", () => Clipboard.SetText(r.Path));
+        if (jira != null) item("jira", Icons.Open, "Abrir en Jira", jira.Run);
+        item("folder", Icons.Folder, "Abrir carpeta", () => Native.Open(r.Path));
+        item("term", Icons.Terminal, "Abrir terminal", () => OpenTerminal(r.Path));
+        item("copy-path", Icons.Copy, "Copiar ruta", () => Clipboard.SetText(r.Path));
         if (r.IsWorktree)
         {
             bool confirming = confirmDelete == r.Path;
             // Los cambios sin commit que se perderían van en la etiqueta, para que el texto no se corte.
-            var del = PanelLine.Row(confirming ? "Clic otra vez para eliminar" : "Eliminar worktree",
+            var del = PanelLine.Row(confirming ? "Confirmar" : "Eliminar",
                 r.Changes == 0 ? "" : r.Changes == 1 ? "1 cambio" : r.Changes + " cambios", r.Changes > 0 ? Warn : (Color?)null)
                 .OnClick(new PanelAction
                 {
@@ -4726,6 +4746,7 @@ class MonitorForm : Form
                     }
                 });
             del.LeftColor = Color.FromArgb(226, 75, 74);
+            del.Icon = confirming ? Icons.Confirm : Icons.Delete;
             lines.Add(del);
         }
         return lines;
@@ -4851,7 +4872,7 @@ class MonitorForm : Form
         return new PanelAction
         {
             Id = "stop:" + name, Icon = Icons.Stop, Confirm = true, Enabled = !system,
-            Tip = system ? "Proceso del sistema: no se puede detener" : "Detener " + name,
+            Tip = system ? "Proceso del sistema: no se puede detener" : "Detener " + name, Label = "Detener",
             Run = () => StopProcesses(name)
         };
     }
@@ -4862,7 +4883,7 @@ class MonitorForm : Form
         return new PanelAction
         {
             Id = "join:" + m.Start.Ticks, Icon = Icons.Join, Enabled = link,
-            Tip = link ? "Unirse a la reunión" : "Sin enlace de videollamada", Run = () => BrowserTabs.Open(m.Link, BrowserTabs.HintFor(m.Link))
+            Tip = link ? "Unirse a la reunión" : "Sin enlace de videollamada", Label = "Unirse", Run = () => BrowserTabs.Open(m.Link, BrowserTabs.HintFor(m.Link))
         };
     }
 
