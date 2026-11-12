@@ -702,6 +702,9 @@ class ClaudeSession
                     Time = DateTime.Parse(Json.Str(d, "time"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToUniversalTime()
                 };
                 if (s.State == "inicio") continue; // sesión abierta sin actividad todavía
+                // El nombre que muestra la barra lateral de Claude (puede cambiarlo el usuario o la app).
+                string desktopTitle = ClaudeDesktop.Title(s.Id);
+                if (desktopTitle != "") s.Title = desktopTitle;
                 if (s.Title == "") s.Title = s.Cwd != "" ? Path.GetFileName(s.Cwd.TrimEnd('\\', '/')) : "Sesión";
                 if (s.State == "terminó" && ClaudeDesktop.WorkingInBackground(s.Id)) s.State = "trabajando";
                 s.Open = ClaudeDesktop.IsOpen(s.Id);
@@ -1010,6 +1013,16 @@ static class ClaudeDesktop
 
     static string primaryFile;
     static DateTime primaryWrite;
+
+    public static string Title(string cliSessionId)
+    {
+        try
+        {
+            string file = FindFile(cliSessionId);
+            return file == null ? "" : Json.Str(Read(file), "title").Trim();
+        }
+        catch { return ""; }
+    }
 
     public static bool IsOpen(string cliSessionId)
     {
