@@ -2107,6 +2107,16 @@ class InfoPopup : Form
         else if (Edge == Native.ABE_LEFT) { x = AnchorRect.Right + gap; y = AnchorRect.Top; }
         else if (Edge == Native.ABE_RIGHT) { x = AnchorRect.Left - size.Width - gap; y = AnchorRect.Top; }
         else y = AnchorRect.Top - size.Height - gap;
+        // Si no cabe donde toca, se abre del otro lado del botón y, si tampoco, a su costado: nunca encima de él
+        // (encajarlo en la pantalla tapaba el botón que abrió el menú, por ejemplo el ⋯ de un worktree abajo).
+        if (Edge == Native.ABE_TOP && y + size.Height > screen.Bottom - 4)
+        {
+            float above = AnchorRect.Top - size.Height - gap;
+            if (above >= screen.Top + 4) y = above;
+            else { x = AnchorRect.Left - size.Width - 4 * S; if (x < screen.Left + 4) x = AnchorRect.Right + 4 * S; y = screen.Bottom - size.Height - 4; }
+        }
+        else if (Edge != Native.ABE_TOP && Edge != Native.ABE_LEFT && Edge != Native.ABE_RIGHT && y < screen.Top + 4)
+            y = AnchorRect.Bottom + gap;
         x = Math.Max(screen.Left + 4, Math.Min(x, screen.Right - size.Width - 4));
         y = Math.Max(screen.Top + 4, Math.Min(y, screen.Bottom - size.Height - 4));
         return new RectangleF(x, y, size.Width, size.Height);
