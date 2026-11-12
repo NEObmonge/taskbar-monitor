@@ -2287,7 +2287,7 @@ class InfoPopup : Form
                         buttonRight = br.Left - 4 * S;
                         using (var path = Native.RoundRect(br, 5 * S))
                         {
-                            Color fill = confirming ? danger : Color.FromArgb(!act.Enabled ? 8 : hover ? 42 : act.Pressed ? 34 : 16, fg);
+                            Color fill = confirming ? danger : Color.FromArgb(!act.Enabled ? 0 : hover ? 30 : act.Pressed ? 34 : 0, fg); // sin fondo salvo hover o presionado
                             using (var b = new SolidBrush(c(fill))) g.FillPath(b, path);
                         }
                         Color iconColor = confirming ? Color.White : act.Enabled ? fg : Color.FromArgb(70, fg);
