@@ -2165,7 +2165,9 @@ class InfoPopup : Form
     float Pad { get { return 14 * S; } }
     float Inset { get { return 8 * S; } }
     float topPad, bottomPad;
-    float CardRadius { get { return 10 * S; } }
+    // Redondeo concéntrico: el de la tarjeta es el de los controles más su distancia al borde, así la curva del
+    // hover sigue a la de la tarjeta a la misma distancia en todo su recorrido.
+    float CardRadius { get { return Inset + ControlRadius; } }
     float ControlRadius { get { return 6 * S; } }
     const int HoverAlpha = 16; // el mismo fondo de hover para filas, opciones de menú y botones
 
@@ -2198,8 +2200,11 @@ class InfoPopup : Form
         // Arriba y abajo: si la primera o la última línea se ilumina al pasar el mouse, su fondo queda a Inset del borde,
         // igual que a los lados; si no, el texto queda a Pad.
         Func<PanelLine, bool> lit = l => l.RowAct != null || ((l.Kind == PanelLine.K.Row || l.Kind == PanelLine.K.Title) && l.AllButtons.Any());
-        topPad = lines.Count > 0 && lines[0].Kind == PanelLine.K.Row && lit(lines[0]) ? Inset : Pad;
-        bottomPad = lines.Count > 0 && lit(lines[lines.Count - 1]) ? Inset : Pad;
+        // El borde de lo que se ilumina (fila completa, o un botón de 22 px centrado en su línea) queda a Inset.
+        var hs = heights;
+        Func<int, float> edgePad = i => !lit(lines[i]) ? Pad : lines[i].RowAct != null ? Inset : Inset - (hs[i] - 22 * S) / 2;
+        topPad = lines.Count > 0 ? edgePad(0) : Pad;
+        bottomPad = lines.Count > 0 ? edgePad(lines.Count - 1) : Pad;
         return new SizeF(PanelWidth, topPad + bottomPad + heights.Sum());
     }
 
