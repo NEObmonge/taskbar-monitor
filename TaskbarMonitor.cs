@@ -2165,6 +2165,7 @@ class InfoPopup : Form
     float Pad { get { return 14 * S; } }
     float Inset { get { return 8 * S; } }
     float topPad, bottomPad;
+    float headerH; // alto de la franja del encabezado (0 si la tarjeta no tiene título)
     // Redondeo concéntrico: el de la tarjeta es el de los controles más su distancia al borde, así la curva del
     // hover sigue a la de la tarjeta a la misma distancia en todo su recorrido.
     float CardRadius { get { return Inset + ControlRadius; } }
@@ -2208,6 +2209,16 @@ class InfoPopup : Form
         var hs = heights;
         Func<int, float> edgePad = i => !lit(lines[i]) ? Pad : lines[i].RowAct != null ? Inset : Inset - (hs[i] - Ctl) / 2;
         topPad = lines.Count > 0 ? edgePad(0) : Pad;
+        // Encabezado con fondo propio: el título y sus botones a Inset del borde dentro de una franja con una línea
+        // debajo; el contenido empieza después, con el mismo margen que tendría al tope de la tarjeta.
+        headerH = 0;
+        if (lines.Count > 0 && lines[0].Kind == PanelLine.K.Title)
+        {
+            topPad = Inset;
+            headerH = Inset + Ctl + Inset;
+            float gap = lines.Count < 2 ? 0 : lit(lines[1]) && lines[1].RowAct != null ? Inset : lit(lines[1]) ? Inset - (hs[1] - Ctl) / 2 : Pad - 4 * S;
+            hs[0] = Ctl + Inset + gap;
+        }
         bottomPad = lines.Count > 0 ? edgePad(lines.Count - 1) : Pad;
         return new SizeF(PanelWidth, topPad + bottomPad + heights.Sum());
     }
@@ -2275,6 +2286,14 @@ class InfoPopup : Form
                 using (var path = Native.RoundRect(new RectangleF(0.5f, 0.5f, w - 1, h - 1), CardRadius))
                 {
                     using (var b = new SolidBrush(bg)) g.FillPath(b, path);
+                    g.SetClip(path);
+                    if (headerH > 0)
+                    {
+                        Color band = Light ? Color.FromArgb(240, 240, 240) : Color.FromArgb(44, 44, 44);
+                        using (var b = new SolidBrush(band)) g.FillRectangle(b, 0, 0, w, headerH);
+                        using (var p = new Pen(border, 1)) g.DrawLine(p, 0, headerH - 0.5f, w, headerH - 0.5f);
+                    }
+                    g.ResetClip();
                     using (var p = new Pen(border, 1)) g.DrawPath(p, path);
                     g.SetClip(path);
                 }
@@ -2296,7 +2315,8 @@ class InfoPopup : Form
                 for (int i = 0; i < lines.Count; i++)
                 {
                     var l = lines[i];
-                    float lh = heights[i];
+                    float lh = heights[i], advance = lh;
+                    if (i == 0 && headerH > 0) lh = Ctl; // el título se centra en su franja; lo demás es el espacio debajo
                     float textRight = pad + inner;
                     if (l.RowAct != null)
                     {
@@ -2430,7 +2450,7 @@ class InfoPopup : Form
                             using (var b = new SolidBrush(c(l.LeftColor ?? muted))) g.DrawString(l.Left, bodyFont, b, new RectangleF(pad, y, inner, lh));
                             break;
                     }
-                    y += lh;
+                    y += advance;
                 }
 
                 // Sin botón debajo: el texto recortado que está bajo el mouse.
