@@ -2145,7 +2145,8 @@ class InfoPopup : Form
         var typo = StringFormat.GenericTypographic;
         Func<string, Font, float> tw = (t, f) => string.IsNullOrEmpty(t) ? 0 : g.MeasureString(t, f, PointF.Empty, typo).Width + 4 * S;
         int buttons = l.Kind == PanelLine.K.Title || l.Kind == PanelLine.K.Row ? l.AllButtons.Count() : 0;
-        float extra = buttons * 30 * S + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S) + (buttons > 0 ? 8 * S : 0);
+        // Los botones llegan hasta Inset (6 px dentro del margen del texto): 22 px cada uno y 4 entre ellos.
+        float extra = (buttons > 0 ? buttons * 26 * S - (Pad - Inset) + 8 * S : 0) + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S);
         switch (l.Kind)
         {
             case PanelLine.K.Title: return tw(l.Left, titleFont) + 12 * S + extra;
@@ -2159,7 +2160,14 @@ class InfoPopup : Form
             default: return 0;
         }
     }
+    // Medidas de la tarjeta: el texto queda a Pad del borde; los fondos de hover (filas y botones) a Inset, o sea
+    // 6 px por fuera del texto a ambos lados, y lo mismo arriba y abajo. Redondeos: tarjeta 10, controles 6.
     float Pad { get { return 14 * S; } }
+    float Inset { get { return 8 * S; } }
+    float topPad, bottomPad;
+    float CardRadius { get { return 10 * S; } }
+    float ControlRadius { get { return 6 * S; } }
+    const int HoverAlpha = 16; // el mismo fondo de hover para filas, opciones de menú y botones
 
     SizeF Measure(List<PanelLine> lines, out float[] heights)
     {
@@ -2187,7 +2195,12 @@ class InfoPopup : Form
                 }
             }
         }
-        return new SizeF(PanelWidth, 2 * Pad + heights.Sum());
+        // Arriba y abajo: si la primera o la última línea se ilumina al pasar el mouse, su fondo queda a Inset del borde,
+        // igual que a los lados; si no, el texto queda a Pad.
+        Func<PanelLine, bool> lit = l => l.RowAct != null || ((l.Kind == PanelLine.K.Row || l.Kind == PanelLine.K.Title) && l.AllButtons.Any());
+        topPad = lines.Count > 0 && lines[0].Kind == PanelLine.K.Row && lit(lines[0]) ? Inset : Pad;
+        bottomPad = lines.Count > 0 && lit(lines[lines.Count - 1]) ? Inset : Pad;
+        return new SizeF(PanelWidth, topPad + bottomPad + heights.Sum());
     }
 
     // Rectángulo en pantalla de un botón de la tarjeta (para abrir un menú debajo).
@@ -2202,6 +2215,10 @@ class InfoPopup : Form
     string snapshotPath;
 
     // Guarda la tarjeta de un indicador como imagen, tal como se dibuja, sin mostrarla (para revisar el diseño).
+    public bool snapshotHover;
+    HashSet<string> snapshotForced;
+    bool Hov(string id) { return hoverId == id || (snapshotForced != null && snapshotForced.Contains(id)); }
+
     public void Snapshot(string key, string path)
     {
         string before = Key;
@@ -2213,8 +2230,18 @@ class InfoPopup : Form
         Key = key;
         var size = Measure(lines, out heights);
         snapshotPath = path;
+        // Para revisar el diseño: "hover" ilumina la primera fila y el primer botón de cada línea a la vez.
+        string hoverBefore = hoverId;
+        var forced = new HashSet<string>();
+        if (snapshotHover)
+            foreach (var l in lines)
+            {
+                if (l.RowAct != null) forced.Add(l.RowAct.Id);
+                var b = l.AllButtons.FirstOrDefault(); if (b != null) forced.Add(b.Id);
+            }
+        snapshotForced = forced;
         try { Render(lines, heights, new RectangleF(0, 0, size.Width, size.Height), 1); }
-        finally { snapshotPath = null; Key = before; }
+        finally { snapshotPath = null; Key = before; snapshotForced = null; hoverId = hoverBefore; }
     }
 
     void Render(List<PanelLine> lines, float[] heights, RectangleF rect, float contentAlpha)
@@ -2236,7 +2263,7 @@ class InfoPopup : Form
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                 g.Clear(Color.Transparent);
-                using (var path = Native.RoundRect(new RectangleF(0.5f, 0.5f, w - 1, h - 1), 9 * S))
+                using (var path = Native.RoundRect(new RectangleF(0.5f, 0.5f, w - 1, h - 1), CardRadius))
                 {
                     using (var b = new SolidBrush(bg)) g.FillPath(b, path);
                     using (var p = new Pen(border, 1)) g.DrawPath(p, path);
@@ -2246,7 +2273,7 @@ class InfoPopup : Form
                 var ellipsis = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center };
                 var right = new StringFormat(ellipsis) { Alignment = StringAlignment.Far };
                 var center = new StringFormat(ellipsis) { Alignment = StringAlignment.Center };
-                float y = pad + (1 - contentAlpha) * 5 * S;
+                float y = topPad + (1 - contentAlpha) * 5 * S;
                 RectangleF? tipAnchor = null;
                 string tipText = null;
                 textHits.Clear();
@@ -2266,28 +2293,28 @@ class InfoPopup : Form
                     {
                         // Las líneas de un mismo elemento comparten Id, así el fondo de hover las cubre juntas.
                         // Llega hasta antes de los botones: pasar sobre un botón no ilumina la línea.
-                        int buttons = l.AllButtons.Count();
-                        float rowRight = pad + inner + (buttons > 0 ? -buttons * 30 * S : 6 * S);
-                        var row = new RectangleF(pad - 6 * S, y, rowRight - (pad - 6 * S), lh);
-                        if (hoverId == l.RowAct.Id)
-                            using (var path = Native.RoundRect(row, 5 * S)) // mismo redondeo que los botones
-                            using (var b = new SolidBrush(c(Color.FromArgb(16, fg)))) g.FillPath(b, path);
+                        int buttons = l.Kind == PanelLine.K.Title || l.Kind == PanelLine.K.Row ? l.AllButtons.Count() : 0;
+                        float rowRight = w - Inset - (buttons > 0 ? buttons * 26 * S : 0); // termina 4 px antes del primer botón
+                        var row = new RectangleF(Inset, y, rowRight - Inset, lh);
+                        if (Hov(l.RowAct.Id))
+                            using (var path = Native.RoundRect(row, ControlRadius))
+                            using (var b = new SolidBrush(c(Color.FromArgb(HoverAlpha, fg)))) g.FillPath(b, path);
                         hits.Add(new KeyValuePair<RectangleF, PanelAction>(row, l.RowAct));
                     }
-                    float buttonRight = pad + inner;
+                    float buttonRight = w - Inset; // mismo margen que el hover de las filas por la izquierda
                     // Botones de tamaño fijo, de derecha a izquierda: confirmar o pasar el mouse nunca mueve lo de alrededor.
                     foreach (var act in l.AllButtons)
                     {
                         if (l.Kind != PanelLine.K.Title && l.Kind != PanelLine.K.Row) continue;
                         bool busy = act.IsBusy;
                         bool confirming = confirmId == act.Id || (busy && act.Confirm); // eliminar sigue en rojo mientras trabaja
-                        bool hover = hoverId == act.Id && act.Enabled;
+                        bool hover = Hov(act.Id) && act.Enabled;
                         float bw = 22 * S, bh = 22 * S; // cuadrados, con las esquinas redondeadas
                         var br = new RectangleF(buttonRight - bw, y + (lh - bh) / 2, bw, bh);
                         buttonRight = br.Left - 4 * S;
-                        using (var path = Native.RoundRect(br, 5 * S))
+                        using (var path = Native.RoundRect(br, ControlRadius))
                         {
-                            Color fill = confirming ? danger : Color.FromArgb(!act.Enabled ? 0 : hover ? 30 : act.Pressed ? 34 : 0, fg); // sin fondo salvo hover o presionado
+                            Color fill = confirming ? danger : Color.FromArgb(!act.Enabled ? 0 : hover ? HoverAlpha : act.Pressed ? HoverAlpha + 10 : 0, fg); // sin fondo salvo hover o presionado
                             using (var b = new SolidBrush(c(fill))) g.FillPath(b, path);
                         }
                         Color iconColor = confirming ? Color.White : act.Enabled ? fg : Color.FromArgb(70, fg);
@@ -2423,11 +2450,11 @@ class InfoPopup : Form
         // Los textos largos se parten en varias líneas para no salirse de la tarjeta.
         var size = g.MeasureString(text, buttonFont, (int)(panelWidth - 24 * S));
         float tw = size.Width + 12 * S, th = size.Height + 6 * S;
-        float x = Math.Max(6 * S, Math.Min(anchor.Right - tw, panelWidth - tw - 6 * S));
+        float x = Math.Max(Inset, Math.Min(anchor.Right - tw, panelWidth - tw - Inset));
         float y = anchor.Top - th - 4 * S;
-        if (y < 6 * S) y = anchor.Bottom + 4 * S;
+        if (y < Inset) y = anchor.Bottom + 4 * S;
         var r = new RectangleF(x, y, tw, th);
-        using (var path = Native.RoundRect(r, 5 * S))
+        using (var path = Native.RoundRect(r, ControlRadius))
         using (var b = new SolidBrush(Anim.Fade(fg, a * 0.94f))) g.FillPath(b, path);
         var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         using (var b = new SolidBrush(Anim.Fade(bg, a))) g.DrawString(text, buttonFont, b, r, fmt);
@@ -3564,7 +3591,11 @@ class MonitorForm : Form
                     {
                         menu.S = scale; menu.Light = lightTheme;
                         Safe(() => SampleViewing(parts[0]));
-                        (parts[0] == "jira-menu" || parts[0].StartsWith("repo-menu:") ? menu : popup).Snapshot(parts[0], parts[1]);
+                        bool hov = parts[0].EndsWith("#hover");
+                        string sk = hov ? parts[0].Substring(0, parts[0].Length - 6) : parts[0];
+                        var target = sk == "jira-menu" || sk.StartsWith("repo-menu:") ? menu : popup;
+                        target.snapshotHover = hov;
+                        try { target.Snapshot(sk, parts[1]); } finally { target.snapshotHover = false; }
                     })));
                 }
                 catch { }
