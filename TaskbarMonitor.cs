@@ -2146,7 +2146,7 @@ class InfoPopup : Form
         Func<string, Font, float> tw = (t, f) => string.IsNullOrEmpty(t) ? 0 : g.MeasureString(t, f, PointF.Empty, typo).Width + 4 * S;
         int buttons = l.Kind == PanelLine.K.Title || l.Kind == PanelLine.K.Row ? l.AllButtons.Count() : 0;
         // Los botones llegan hasta Inset (6 px dentro del margen del texto): 22 px cada uno y 4 entre ellos.
-        float extra = (buttons > 0 ? buttons * 26 * S - (Pad - Inset) + 8 * S : 0) + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S);
+        float extra = (buttons > 0 ? buttons * 26 * S - (Pad - Inset) + 10 * S : 0) + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S);
         switch (l.Kind)
         {
             case PanelLine.K.Title: return tw(l.Left, titleFont) + 12 * S + extra;
@@ -2336,7 +2336,9 @@ class InfoPopup : Form
                                 g.DrawString(confirmId == act.Id ? Icons.Confirm : act.Icon, iconFont, b, new RectangleF(br.X, br.Y + 1, br.Width, br.Height), center);
                         hits.Add(new KeyValuePair<RectangleF, PanelAction>(br, act));
                         if (hoverId == act.Id && !busy && !act.Pressed) { tipAnchor = br; tipText = confirmId == act.Id ? "Haz clic otra vez para confirmar" : act.Tip; }
-                        textRight = br.Left - 8 * S;
+                        // El contenido de la fila (texto, etiqueta) queda a 6 px del final de su hover, que a su vez
+                        // termina 4 px antes del botón: lo mismo que el texto a la izquierda (hover en 8, texto en 14).
+                        textRight = br.Left - 10 * S;
                     }
                     if (!string.IsNullOrEmpty(l.ButtonsLabel))
                     {
@@ -2394,7 +2396,7 @@ class InfoPopup : Form
                                 float ph = 18 * S;
                                 rw = Math.Min(g.MeasureString(l.Right, pillFont, PointF.Empty, StringFormat.GenericTypographic).Width + 14 * S, avail * 0.6f);
                                 var pr = new RectangleF(textRight - rw, y + (lh - ph) / 2, rw, ph);
-                                using (var path = Native.RoundRect(pr, ph / 2))
+                                using (var path = Native.RoundRect(pr, ControlRadius)) // mismo redondeo que botones y hover
                                 using (var b = new SolidBrush(c(pillBg))) g.FillPath(b, path);
                                 var pillFmt = new StringFormat(StringFormat.GenericTypographic)
                                 {
