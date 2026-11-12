@@ -2089,17 +2089,45 @@ class InfoPopup : Form
         return new Font("Segoe UI Symbol", px, GraphicsUnit.Pixel);
     }
 
-    // La tarjeta de Jira es más ancha para que se lean los títulos de los tickets.
-    float PanelWidth { get { return (Key == "jira" ? 480 : Key == "jira-menu" ? 220 : 320) * S; } }
+    // Ancho según el contenido, entre un mínimo y el de la tarjeta de Jira (480); el menú es fijo.
+    float panelWidth = 320;
+    float PanelWidth { get { return panelWidth; } }
+    float MinWidth { get { return (Key == "jira-menu" ? 220 : 240) * S; } }
+    float MaxWidth { get { return (Key == "jira-menu" ? 220 : 480) * S; } }
+
+    // Lo que necesita una línea para verse completa (texto, etiqueta y botones).
+    float NaturalWidth(Graphics g, PanelLine l)
+    {
+        var typo = StringFormat.GenericTypographic;
+        Func<string, Font, float> tw = (t, f) => string.IsNullOrEmpty(t) ? 0 : g.MeasureString(t, f, PointF.Empty, typo).Width + 4 * S;
+        int buttons = l.Kind == PanelLine.K.Title || l.Kind == PanelLine.K.Row ? l.AllButtons.Count() : 0;
+        float extra = buttons * 30 * S + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S) + (buttons > 0 ? 8 * S : 0);
+        switch (l.Kind)
+        {
+            case PanelLine.K.Title: return tw(l.Left, titleFont) + extra;
+            case PanelLine.K.Muted: return tw(l.Left, bodyFont);
+            case PanelLine.K.Header: return tw(l.Left, headFont);
+            case PanelLine.K.Row:
+                float pill = string.IsNullOrEmpty(l.Right) ? 0 : tw(l.Right, pillFont) + 14 * S + 8 * S;
+                return (l.Check.HasValue ? 24 * S : 0) + tw(l.Left, l.Bold ? boldFont : bodyFont) + pill + extra;
+            case PanelLine.K.Wrap: return tw(l.Left, bodyFont);
+            default: return 0;
+        }
+    }
     float Pad { get { return 14 * S; } }
 
     SizeF Measure(List<PanelLine> lines, out float[] heights)
     {
         EnsureFonts();
         heights = new float[lines.Count];
-        float inner = PanelWidth - 2 * Pad;
         using (var probe = new Bitmap(1, 1))
         using (var g = Graphics.FromImage(probe))
+        {
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            float need = 0;
+            foreach (var l in lines) need = Math.Max(need, NaturalWidth(g, l));
+            panelWidth = (float)Math.Ceiling(Math.Max(MinWidth, Math.Min(MaxWidth, need + 2 * Pad)));
+            float inner = PanelWidth - 2 * Pad;
             for (int i = 0; i < lines.Count; i++)
             {
                 var l = lines[i];
@@ -2113,6 +2141,7 @@ class InfoPopup : Form
                     default: heights[i] = g.MeasureString(l.Left, bodyFont, (int)inner).Height + 4 * S; break;
                 }
             }
+        }
         return new SizeF(PanelWidth, 2 * Pad + heights.Sum());
     }
 
@@ -2175,6 +2204,14 @@ class InfoPopup : Form
                 float y = pad + (1 - contentAlpha) * 5 * S;
                 RectangleF? tipAnchor = null;
                 string tipText = null;
+                textHits.Clear();
+                // Texto recortado con "…": se guarda su zona para mostrarlo completo en un tooltip al pasar el mouse.
+                Action<string, Font, RectangleF> clipped = (text, font, area) =>
+                {
+                    if (string.IsNullOrEmpty(text) || area.Width <= 0) return;
+                    if (g.MeasureString(text, font, PointF.Empty, StringFormat.GenericTypographic).Width > area.Width - 2 * S)
+                        textHits.Add(new KeyValuePair<RectangleF, string>(area, text));
+                };
                 for (int i = 0; i < lines.Count; i++)
                 {
                     var l = lines[i];
@@ -2241,9 +2278,11 @@ class InfoPopup : Form
                     {
                         case PanelLine.K.Title:
                             using (var b = new SolidBrush(c(l.LeftColor ?? fg))) g.DrawString(l.Left, titleFont, b, new RectangleF(pad, y, avail, lh), ellipsis);
+                            clipped(l.Left, titleFont, new RectangleF(pad, y, avail, lh));
                             break;
                         case PanelLine.K.Muted:
                             using (var b = new SolidBrush(c(l.LeftColor ?? muted))) g.DrawString(l.Left, bodyFont, b, new RectangleF(pad, y, inner, lh), ellipsis);
+                            clipped(l.Left, bodyFont, new RectangleF(pad, y, inner, lh));
                             break;
                         case PanelLine.K.Header:
                             using (var b = new SolidBrush(c(muted))) g.DrawString(l.Left, headFont, b, new RectangleF(pad, y + lh - 19 * S, inner, 19 * S), ellipsis);
@@ -2279,7 +2318,9 @@ class InfoPopup : Form
                                     if (l.Check.Value) g.DrawString(Icons.Confirm, iconFont, b, new RectangleF(pad - 2 * S, y + 1, 18 * S, lh), center);
                                     lx += 24 * S;
                                 }
-                                g.DrawString(l.Left, l.Bold ? boldFont : bodyFont, b, new RectangleF(lx, y, avail - rw - 8 * S - (lx - pad), lh), ellipsis);
+                                var leftRect = new RectangleF(lx, y, avail - rw - 8 * S - (lx - pad), lh);
+                                g.DrawString(l.Left, l.Bold ? boldFont : bodyFont, b, leftRect, ellipsis);
+                                clipped(l.Left, l.Bold ? boldFont : bodyFont, leftRect);
                             }
                             break;
                         case PanelLine.K.Spark:
@@ -2292,7 +2333,11 @@ class InfoPopup : Form
                     y += lh;
                 }
 
-                // El tooltip aparece cuando el mouse lleva un momento sobre el botón.
+                // Sin botón debajo: el texto recortado que está bajo el mouse.
+                if (!tipAnchor.HasValue && textTip != null)
+                    foreach (var t in textHits)
+                        if (t.Value == textTip && t.Key.Contains(lastMouse)) { tipAnchor = t.Key; tipText = t.Value; }
+                // El tooltip aparece cuando el mouse lleva un momento sobre el botón o el texto.
                 if (tipAnchor.HasValue && !string.IsNullOrEmpty(tipText))
                 {
                     float ta = Anim.Clamp((Environment.TickCount - hoverStart - 450) / 150f) * contentAlpha;
@@ -2313,7 +2358,8 @@ class InfoPopup : Form
     // El gráfico se desliza continuamente: el último punto entra desde la derecha durante el segundo que dura.
     void DrawTip(Graphics g, string text, RectangleF anchor, int panelWidth, float a, Color fg, Color bg)
     {
-        var size = g.MeasureString(text, buttonFont);
+        // Los textos largos se parten en varias líneas para no salirse de la tarjeta.
+        var size = g.MeasureString(text, buttonFont, (int)(panelWidth - 24 * S));
         float tw = size.Width + 12 * S, th = size.Height + 6 * S;
         float x = Math.Max(6 * S, Math.Min(anchor.Right - tw, panelWidth - tw - 6 * S));
         float y = anchor.Top - th - 4 * S;
@@ -2342,10 +2388,18 @@ class InfoPopup : Form
         g.Restore(state);
     }
 
+    readonly List<KeyValuePair<RectangleF, string>> textHits = new List<KeyValuePair<RectangleF, string>>();
+    string textTip;
+    Point lastMouse = new Point(-1, -1);
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         PanelAction over = null;
         foreach (var h in hits) if (h.Key.Contains(e.Location)) over = h.Value;
+        lastMouse = e.Location;
+        string text = null;
+        foreach (var t in textHits) if (t.Key.Contains(e.Location)) text = t.Value;
+        if (text != textTip) { textTip = text; hoverStart = Environment.TickCount; }
         string id = over != null ? over.Id : null;
         // La mano solo sobre lo que se puede presionar; se ajusta en cada movimiento.
         Cursor = over != null && over.Enabled ? Cursors.Hand : Cursors.Default;
@@ -2358,6 +2412,8 @@ class InfoPopup : Form
     {
         base.OnMouseLeave(e);
         hoverId = null;
+        textTip = null;
+        lastMouse = new Point(-1, -1);
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
