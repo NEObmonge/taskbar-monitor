@@ -2149,7 +2149,7 @@ class InfoPopup : Form
         Func<string, Font, float> tw = (t, f) => string.IsNullOrEmpty(t) ? 0 : g.MeasureString(t, f, PointF.Empty, typo).Width + 4 * S;
         int buttons = l.Kind == PanelLine.K.Title || l.Kind == PanelLine.K.Row ? l.AllButtons.Count() : 0;
         // Los botones llegan hasta Inset (6 px dentro del margen del texto): 22 px cada uno y 4 entre ellos.
-        float extra = (buttons > 0 ? buttons * (Ctl + 4 * S) - (Pad - Inset) + 10 * S : 0) + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S);
+        float extra = (buttons > 0 ? buttons * Ctl + 4 * S - (Pad - Inset) + 10 * S : 0) + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S);
         switch (l.Kind)
         {
             case PanelLine.K.Title: return tw(l.Left, titleFont) + 12 * S + extra;
@@ -2326,7 +2326,7 @@ class InfoPopup : Form
                         // Las líneas de un mismo elemento comparten Id, así el fondo de hover las cubre juntas.
                         // Llega hasta antes de los botones: pasar sobre un botón no ilumina la línea.
                         int buttons = l.Kind == PanelLine.K.Title || l.Kind == PanelLine.K.Row ? l.AllButtons.Count() : 0;
-                        float rowRight = w - Inset - (buttons > 0 ? buttons * (Ctl + 4 * S) : 0); // termina 4 px antes del primer botón
+                        float rowRight = w - Inset - (buttons > 0 ? buttons * Ctl + 4 * S : 0); // termina 4 px antes del primer botón
                         var row = new RectangleF(Inset, y, rowRight - Inset, lh);
                         if (Hov(l.RowAct.Id))
                             using (var path = Native.RoundRect(row, ControlRadius))
@@ -2343,7 +2343,7 @@ class InfoPopup : Form
                         bool hover = Hov(act.Id) && act.Enabled;
                         float bw = Ctl, bh = Ctl; // cuadrados, con las esquinas redondeadas
                         var br = new RectangleF(buttonRight - bw, y + (lh - bh) / 2, bw, bh);
-                        buttonRight = br.Left - 4 * S;
+                        buttonRight = br.Left; // pegados: solo se ve el fondo del que tiene el mouse
                         using (var path = Native.RoundRect(br, ControlRadius))
                         {
                             Color fill = confirming ? danger : Color.FromArgb(!act.Enabled ? 0 : hover ? HoverAlpha : act.Pressed ? HoverAlpha + 10 : 0, fg); // sin fondo salvo hover o presionado
@@ -2452,8 +2452,8 @@ class InfoPopup : Form
                                 if (l.DotSlot)
                                 {
                                     // Punto de estado como el de la app de Claude.
-                                    if (l.Dot.HasValue)
-                                        using (var db = new SolidBrush(c(l.Dot.Value)))
+                                    // Sin estado que avisar: un punto tenue, para que no quede un hueco.
+                                    using (var db = new SolidBrush(c(l.Dot ?? Color.FromArgb(45, fg))))
                                             g.FillEllipse(db, lx, y + (lh - 8 * S) / 2, 8 * S, 8 * S);
                                     lx += 16 * S;
                                 }
