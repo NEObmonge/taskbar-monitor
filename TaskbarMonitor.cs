@@ -2170,7 +2170,7 @@ class InfoPopup : Form
             case PanelLine.K.Row:
                 float pill = l.Segments != null ? l.Segments.Sum(x => tw(x.Key, pillFont) + 3 * S) + 8 * S
                     : string.IsNullOrEmpty(l.Right) ? 0 : tw(l.Right, pillFont) + 14 * S + 8 * S;
-                return (l.Check.HasValue || l.Icon != null ? 24 * S : 0) + (l.DotSlot ? 24 * S : 0) + tw(l.Left, l.Bold ? boldFont : bodyFont) + 12 * S + pill + extra; // + el margen que agrega DrawString
+                return (l.Check.HasValue ? 24 * S : l.Icon != null ? 17 * S : 0) + (l.DotSlot ? 24 * S : 0) + tw(l.Left, l.Bold ? boldFont : bodyFont) + 12 * S + pill + extra; // + el margen que agrega DrawString
             case PanelLine.K.Wrap: return tw(l.Left, bodyFont);
             default: return 0;
         }
@@ -2486,8 +2486,8 @@ class InfoPopup : Form
                                 }
                                 if (l.Icon != null)
                                 {
-                                    g.DrawString(l.Icon, iconFont, b, new RectangleF(lx - 2 * S, y + 1, 18 * S, lh), center);
-                                    lx += 24 * S;
+                                    g.DrawString(l.Icon, iconFont, b, new RectangleF(lx - 3 * S, y + 1, 16 * S, lh), center);
+                                    lx += 17 * S; // ícono y unos 5 px hasta el texto
                                 }
                                 if (l.DotSlot)
                                 {
@@ -4461,7 +4461,7 @@ class MonitorForm : Form
                     };
                     // Si el nombre del chat trae una clave de Jira (NEO-123), un botón abre ese ticket.
                     var openJira = OpenJiraAction(s.Title, "jira-of:" + s.Id);
-                    var row = PanelLine.Row(s.Title, "").OnClick(open).With(hide, openJira);
+                    var row = PanelLine.Row(s.Title, "").OnClick(open).With(openJira, hide); // en el menú: Abrir en Jira primero, Quitar al final
                     row.DotSlot = true;
                     row.Dot = DotColor(s);
                     row.Bold = s.Open; // la que tienes abierta en Claude
