@@ -705,7 +705,14 @@ class ClaudeSession
                 // El nombre que muestra la barra lateral de Claude (puede cambiarlo el usuario o la app).
                 string desktopTitle = ClaudeDesktop.Title(s.Id);
                 if (desktopTitle != "") s.Title = desktopTitle;
-                if (s.Title == "") s.Title = s.Cwd != "" ? Path.GetFileName(s.Cwd.TrimEnd('\\', '/')) : "Sesión";
+                // Sin nombre todavía (Claude lo pone después del primer turno): el de la carpeta, salvo las temporales
+                // que crea la app ("scratch-…"), que no dicen nada.
+                if (s.Title == "")
+                {
+                    string folder = s.Cwd != "" ? Path.GetFileName(s.Cwd.TrimEnd('\\', '/')) : "";
+                    bool scratch = folder.StartsWith("scratch-", StringComparison.OrdinalIgnoreCase) || s.Cwd.IndexOf("scratch-workspaces", StringComparison.OrdinalIgnoreCase) >= 0;
+                    s.Title = folder == "" || scratch ? "Nueva sesión" : folder;
+                }
                 if (s.State == "terminó" && ClaudeDesktop.WorkingInBackground(s.Id)) s.State = "trabajando";
                 s.Open = ClaudeDesktop.IsOpen(s.Id);
                 if (s.State == "terminó" || s.State == "error") s.Seen = ClaudeDesktop.Seen(s.Id);
@@ -954,7 +961,7 @@ static class ClaudeDesktop
             // Una sesión sin archivo de la app (por ejemplo, de la terminal) no se vuelve a buscar por un minuto:
             // recorrer todos los local_*.json en cada vuelta era el mayor costo de leer las sesiones.
             DateTime missAt;
-            if (misses.TryGetValue(cliSessionId, out missAt) && (DateTime.UtcNow - missAt).TotalSeconds < 60) return null;
+            if (misses.TryGetValue(cliSessionId, out missAt) && (DateTime.UtcNow - missAt).TotalSeconds < 10) return null;
         }
         foreach (var folder in SessionFolders().Where(Directory.Exists))
             foreach (var f in Directory.GetFiles(folder, "local_*.json", SearchOption.AllDirectories))
