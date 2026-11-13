@@ -2422,10 +2422,15 @@ class InfoPopup : Form
                             if (!string.IsNullOrEmpty(l.ButtonsLabel))
                             {
                                 // Etiqueta junto al título (por ejemplo "Calendario  Hoy").
-                                var tf = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                                // Los dos textos sobre la misma línea base: el título centrado en la franja y la etiqueta
+                                // subida o bajada según la diferencia de ascendente entre las dos fuentes.
+                                var tf = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Near, FormatFlags = StringFormatFlags.NoWrap };
+                                Func<Font, float> ascent = f => f.Size * f.FontFamily.GetCellAscent(f.Style) / f.FontFamily.GetEmHeight(f.Style);
+                                Func<Font, float> height = f => f.Size * (f.FontFamily.GetCellAscent(f.Style) + f.FontFamily.GetCellDescent(f.Style)) / f.FontFamily.GetEmHeight(f.Style);
+                                float baseline = y + (lh - height(titleFont)) / 2 + ascent(titleFont);
                                 float tw0 = g.MeasureString(l.Left, titleFont, PointF.Empty, tf).Width;
-                                using (var b = new SolidBrush(c(l.LeftColor ?? fg))) g.DrawString(l.Left, titleFont, b, new RectangleF(pad, y, tw0 + 2 * S, lh), tf);
-                                using (var b = new SolidBrush(c(muted))) g.DrawString(l.ButtonsLabel, bodyFont, b, new RectangleF(pad + tw0 + 8 * S, y + 1 * S, avail, lh), tf);
+                                using (var b = new SolidBrush(c(l.LeftColor ?? fg))) g.DrawString(l.Left, titleFont, b, new RectangleF(pad, baseline - ascent(titleFont), tw0 + 2 * S, lh), tf);
+                                using (var b = new SolidBrush(c(muted))) g.DrawString(l.ButtonsLabel, bodyFont, b, new RectangleF(pad + tw0 + 7 * S, baseline - ascent(bodyFont), avail, lh), tf);
                                 break;
                             }
                             using (var b = new SolidBrush(c(l.LeftColor ?? fg))) g.DrawString(l.Left, titleFont, b, new RectangleF(pad, y, avail, lh), ellipsis);
