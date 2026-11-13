@@ -2168,7 +2168,7 @@ class InfoPopup : Form
         Func<string, Font, float> tw = (t, f) => string.IsNullOrEmpty(t) ? 0 : g.MeasureString(t, f, PointF.Empty, typo).Width + 4 * S;
         int buttons = l.Kind == PanelLine.K.Title ? l.AllButtons.Count() : 0; // las filas no muestran botones (clic derecho)
         // Los botones llegan hasta Inset (6 px dentro del margen del texto): 22 px cada uno y 4 entre ellos.
-        float extra = (buttons > 0 ? buttons * Ctl + 4 * S - (Pad - Inset) + 10 * S : 0) + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S);
+        float extra = (buttons > 0 ? buttons * HdrCtl + 4 * S - (Pad - Inset) + 10 * S : 0) + (string.IsNullOrEmpty(l.ButtonsLabel) ? 0 : tw(l.ButtonsLabel, bodyFont) + 8 * S);
         switch (l.Kind)
         {
             case PanelLine.K.Title: return tw(l.Left, titleFont) + 12 * S + extra;
@@ -2195,7 +2195,10 @@ class InfoPopup : Form
     // en 0, así que se deja en 2 para que no se vea cuadrada.
     float ControlRadius { get { return 4 * S; } }
     float TagRadius { get { return 2 * S; } }
-    float Ctl { get { return 30 * S; } } // alto de fila, de los botones (cuadrados) y de su hover
+    float Ctl { get { return 30 * S; } } // alto de las filas y de su hover
+    // Botones del encabezado, más chicos: con su margen de 8 px la franja mide 40. Su redondeo (4) sigue siendo
+    // el de la tarjeta (12) menos ese margen.
+    float HdrCtl { get { return 24 * S; } }
     const int HoverAlpha = 16; // el mismo fondo de hover para filas, opciones de menú y botones
 
     SizeF Measure(List<PanelLine> lines, out float[] heights)
@@ -2237,9 +2240,9 @@ class InfoPopup : Form
         if (lines.Count > 0 && lines[0].Kind == PanelLine.K.Title)
         {
             topPad = Inset;
-            headerH = Inset + Ctl + Inset;
+            headerH = Inset + HdrCtl + Inset;
             float gap = lines.Count < 2 ? 0 : lit(lines[1]) && lines[1].RowAct != null ? Inset : lit(lines[1]) ? Inset - (hs[1] - Ctl) / 2 : Pad - 4 * S;
-            hs[0] = Ctl + Inset + gap;
+            hs[0] = HdrCtl + Inset + gap;
         }
         bottomPad = lines.Count > 0 ? edgePad(lines.Count - 1) : Pad;
         return new SizeF(PanelWidth, topPad + bottomPad + heights.Sum());
@@ -2339,7 +2342,7 @@ class InfoPopup : Form
                 {
                     var l = lines[i];
                     float lh = heights[i], advance = lh;
-                    if (i == 0 && headerH > 0) lh = Ctl; // el título se centra en su franja; lo demás es el espacio debajo
+                    if (i == 0 && headerH > 0) lh = HdrCtl; // el título se centra en su franja; lo demás es el espacio debajo
                     float textRight = pad + inner;
                     // Las acciones de una fila van en su menú de clic derecho; si alguna está trabajando, un círculo
                     // de carga al final de la fila lo indica.
@@ -2359,7 +2362,7 @@ class InfoPopup : Form
                     {
                         // Las líneas de un mismo elemento comparten Id, así el fondo de hover las cubre juntas.
                         int buttons = l.Kind == PanelLine.K.Title ? l.AllButtons.Count() : 0;
-                        float rowRight = w - Inset - (buttons > 0 ? buttons * Ctl + 4 * S : 0); // termina 4 px antes del primer botón
+                        float rowRight = w - Inset - (buttons > 0 ? buttons * HdrCtl + 4 * S : 0); // termina 4 px antes del primer botón
                         var row = new RectangleF(Inset, y, rowRight - Inset, lh);
                         if (Hov(l.RowAct.Id))
                             using (var path = Native.RoundRect(row, ControlRadius))
@@ -2374,7 +2377,7 @@ class InfoPopup : Form
                         bool busy = act.IsBusy;
                         bool confirming = confirmId == act.Id || (busy && act.Confirm); // eliminar sigue en rojo mientras trabaja
                         bool hover = Hov(act.Id) && act.Enabled;
-                        float bw = Ctl, bh = Ctl; // cuadrados, con las esquinas redondeadas
+                        float bw = HdrCtl, bh = HdrCtl; // cuadrados; solo los encabezados tienen botones
                         var br = new RectangleF(buttonRight - bw, y + (lh - bh) / 2, bw, bh);
                         buttonRight = br.Left; // pegados: solo se ve el fondo del que tiene el mouse
                         using (var path = Native.RoundRect(br, ControlRadius))
