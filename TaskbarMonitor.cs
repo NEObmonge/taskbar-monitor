@@ -4516,7 +4516,9 @@ class MonitorForm : Form
                 {
                     // La reunión en curso o que empieza en 5 minutos o menos, en detalle.
                     lines.Add(PanelLine.Row(m.Title, "").With(JoinAction(m)));
-                    lines.Add(PanelLine.Row("Horario", m.Start.ToString("t", System.Globalization.CultureInfo.CurrentCulture) + " – " + m.End.ToString("t", System.Globalization.CultureInfo.CurrentCulture)));
+                    var hours = PanelLine.Row("Horario", m.Start.ToString("t", System.Globalization.CultureInfo.CurrentCulture) + " – " + m.End.ToString("t", System.Globalization.CultureInfo.CurrentCulture));
+                    hours.PlainRight = true;
+                    lines.Add(hours);
                     lines.Add(inProgress ? PanelLine.Row("Termina en", Fmt.Until(m.End - now), Blue)
                                          : PanelLine.Row("Empieza en", Fmt.Until(m.Start - now), m.Start - now <= TimeSpan.FromMinutes(5) ? Warn : (Color?)null));
                 }
@@ -4529,6 +4531,7 @@ class MonitorForm : Form
                                 calDay != 0 ? x.End.ToString("t", System.Globalization.CultureInfo.CurrentCulture) : x.Start > now ? "en " + Fmt.Until(x.Start - now) : "en curso",
                                 calDay == 0 && x.Start <= now ? Blue : (Color?)null)
                             .With(JoinAction(x)));
+                        lines[lines.Count - 1].PlainRight = true; // texto tenue, como en Jira (azul si está en curso)
                 }
                 else if (calendarError == "") lines.Add(PanelLine.Muted(calDay == 0 ? "No tienes más reuniones hoy" : "Sin reuniones"));
                 break;
