@@ -4392,15 +4392,19 @@ class MonitorForm : Form
         switch (key)
         {
             case "cpu":
-                lines.Add(PanelLine.Title("CPU " + Math.Round(cpu) + "%").With(ReportAction()));
+                lines.Add(PanelLine.Title("CPU").Label(Math.Round(cpu) + "%").With(ReportAction())); // el valor junto al título, como "Hoy"
                 if (hotSeconds >= 30) lines.Add(PanelLine.Muted("Sobre 90% desde hace " + Fmt.Duration(TimeSpan.FromSeconds(hotSeconds)), High));
                 lines.Add(PanelLine.Spark(cpuHist, phase));
                 foreach (var p in TopProcesses(key, x => x.Cpu))
-                    lines.Add(PanelLine.Row(p.Name, p.Cpu.ToString("0.0") + "%").With(StopAction(p.Name)));
+                {
+                    var pr = PanelLine.Row(p.Name, p.Cpu.ToString("0.0") + "%").With(StopAction(p.Name));
+                    pr.PlainRight = true; // texto tenue, como el estado en Jira
+                    lines.Add(pr);
+                }
                 break;
 
             case "ram":
-                lines.Add(PanelLine.Title("RAM " + Math.Round(ram) + "% · " + ramUsedGb.ToString("0.0") + " / " + ramTotalGb.ToString("0.0") + " GB").With(ReportAction()));
+                lines.Add(PanelLine.Title("RAM").Label(Math.Round(ram) + "% · " + ramUsedGb.ToString("0.0") + " / " + ramTotalGb.ToString("0.0") + " GB").With(ReportAction()));
                 // La RAM cambia poco: el gráfico usa una escala ajustada a lo que pasó para que se note.
                 float lo = ramHist.Count > 0 ? ramHist.Min() : 0, hi = ramHist.Count > 0 ? ramHist.Max() : 100;
                 float mid = (lo + hi) / 2, span = Math.Max(20, hi - lo + 10);
@@ -4413,7 +4417,11 @@ class MonitorForm : Form
                 ramScaleSet = true;
                 lines.Add(PanelLine.Spark(ramHist, phase, ramLo, ramHi));
                 foreach (var p in TopProcesses(key, x => x.Mem))
-                    lines.Add(PanelLine.Row(p.Name, Fmt.Memory(p.Mem)).With(StopAction(p.Name)));
+                {
+                    var pr = PanelLine.Row(p.Name, Fmt.Memory(p.Mem)).With(StopAction(p.Name));
+                    pr.PlainRight = true;
+                    lines.Add(pr);
+                }
                 break;
 
             case "build":
