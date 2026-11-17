@@ -408,10 +408,12 @@ static class Native
     [DllImport("ntdll.dll")]
     static extern int NtQuerySystemInformation(int infoClass, IntPtr buffer, int length, out int returned);
 
-    public struct ProcTimes { public string Name; public long Cpu, Created; } // Cpu y Created en unidades de 100 ns
+    // Cpu y Created en unidades de 100 ns; Mem es el conjunto de trabajo privado en bytes.
+    public struct ProcTimes { public string Name; public long Cpu, Created, Mem; public int Parent; }
 
-    // Tiempo de CPU de todos los procesos de una sola vez, como el Administrador de tareas. Abrir cada proceso
-    // (Process.TotalProcessorTime) falla con los protegidos (antivirus, servicios del sistema) y su CPU no aparecía.
+    // Tiempo de CPU y memoria de todos los procesos de una sola vez, como el Administrador de tareas. Abrir cada
+    // proceso (Process.TotalProcessorTime, GetProcessMemoryInfo) falla con los protegidos y los de otros usuarios
+    // (antivirus, servicios del sistema): la mitad de los procesos salía sin CPU o con 0 de memoria.
     // null si no se puede (por ejemplo en 32 bits).
     public static Dictionary<int, ProcTimes> AllProcessTimes()
     {
@@ -438,7 +440,13 @@ static class Native
                         IntPtr name = Marshal.ReadIntPtr(e, 64);
                         string n = name == IntPtr.Zero ? "System" : Marshal.PtrToStringUni(name, len / 2);
                         if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) n = n.Substring(0, n.Length - 4);
-                        result[pid] = new ProcTimes { Name = n, Created = Marshal.ReadInt64(e, 32), Cpu = Marshal.ReadInt64(e, 40) + Marshal.ReadInt64(e, 48) };
+                        // SYSTEM_PROCESS_INFORMATION: WorkingSetPrivateSize en 8, CreateTime en 32, UserTime en 40,
+                        // KernelTime en 48, InheritedFromUniqueProcessId (el padre) en 88.
+                        result[pid] = new ProcTimes
+                        {
+                            Name = n, Mem = Marshal.ReadInt64(e, 8), Created = Marshal.ReadInt64(e, 32),
+                            Cpu = Marshal.ReadInt64(e, 40) + Marshal.ReadInt64(e, 48), Parent = (int)Marshal.ReadIntPtr(e, 88).ToInt64()
+                        };
                     }
                     int next = Marshal.ReadInt32(e, 0);
                     if (next == 0) break;
@@ -452,7 +460,7 @@ static class Native
     }
 
     // Memoria como la columna "Memoria" del Administrador de tareas: el conjunto de trabajo privado (sin las
-    // páginas compartidas con otros procesos). -1 si no se puede leer.
+    // páginas compartidas con otros procesos). -1 si no se puede leer. Solo para cuando no hay AllProcessTimes.
     public static long PrivateWorkingSet(int pid)
     {
         IntPtr h = OpenProcess(0x1000 | 0x0010, false, pid); // QUERY_LIMITED_INFORMATION | VM_READ
@@ -465,6 +473,87 @@ static class Native
         }
         finally { CloseHandle(h); }
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SYSTEM_PROCESS_ID_INFORMATION { public IntPtr ProcessId; public ushort Length, MaximumLength; public IntPtr Buffer; }
+    [DllImport("ntdll.dll", EntryPoint = "NtQuerySystemInformation")]
+    static extern int NtQueryProcessId(int infoClass, ref SYSTEM_PROCESS_ID_INFORMATION info, int length, out int returned);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint QueryDosDevice(string device, StringBuilder target, int max);
+
+    static Dictionary<string, string> dosDevices;
+    static int dosDevicesTick;
+
+    // Ruta del ejecutable de un proceso sin abrirlo (SystemProcessIdInformation), así sale también la de los
+    // protegidos y la de otros usuarios. null si no tiene archivo (System, Secure System, Registry...).
+    public static string ImagePath(int pid)
+    {
+        const int Max = 2048;
+        IntPtr buf = Marshal.AllocHGlobal(Max);
+        try
+        {
+            var info = new SYSTEM_PROCESS_ID_INFORMATION { ProcessId = new IntPtr(pid), MaximumLength = Max, Buffer = buf };
+            int got;
+            if (NtQueryProcessId(88, ref info, Marshal.SizeOf(typeof(SYSTEM_PROCESS_ID_INFORMATION)), out got) != 0 || info.Length == 0) return null;
+            string nt = Marshal.PtrToStringUni(buf, info.Length / 2); // \Device\HarddiskVolume3\Windows\...
+            if (dosDevices == null || Environment.TickCount - dosDevicesTick > 60000)
+            {
+                var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                for (char c = 'A'; c <= 'Z'; c++)
+                {
+                    var sb = new StringBuilder(512);
+                    if (QueryDosDevice(c + ":", sb, sb.Capacity) > 0) map[sb.ToString()] = c + ":";
+                }
+                dosDevices = map;
+                dosDevicesTick = Environment.TickCount;
+            }
+            foreach (var d in dosDevices)
+                if (nt.StartsWith(d.Key + "\\", StringComparison.OrdinalIgnoreCase)) return d.Value + nt.Substring(d.Key.Length);
+            return null;
+        }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr OpenSCManager(string machine, string db, uint access);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool EnumServicesStatusEx(IntPtr h, int level, uint type, uint state, IntPtr buf, int size, out int needed, out int count, ref int resume, string group);
+    [DllImport("advapi32.dll")] static extern bool CloseServiceHandle(IntPtr h);
+
+    // Servicios en ejecución por PID: nombre interno y nombre para mostrar (incluye los servicios por usuario).
+    public static Dictionary<int, List<KeyValuePair<string, string>>> ServicesByPid()
+    {
+        var result = new Dictionary<int, List<KeyValuePair<string, string>>>();
+        IntPtr scm = OpenSCManager(null, null, 0x0004); // SC_MANAGER_ENUMERATE_SERVICE
+        if (scm == IntPtr.Zero) return result;
+        try
+        {
+            const uint Types = 0x30 | 0x40, Active = 1; // SERVICE_WIN32 | SERVICE_USER_SERVICE, SERVICE_ACTIVE
+            int needed, count, resume = 0;
+            EnumServicesStatusEx(scm, 0, Types, Active, IntPtr.Zero, 0, out needed, out count, ref resume, null);
+            int size = needed + 8192;
+            IntPtr buf = Marshal.AllocHGlobal(size);
+            try
+            {
+                resume = 0;
+                if (!EnumServicesStatusEx(scm, 0, Types, Active, buf, size, out needed, out count, ref resume, null)) return result;
+                // ENUM_SERVICE_STATUS_PROCESS: dos punteros y SERVICE_STATUS_PROCESS (9 DWORD, el PID es el octavo).
+                int stride = IntPtr.Size == 8 ? 56 : 44, pidOffset = 2 * IntPtr.Size + 28;
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr e = new IntPtr(buf.ToInt64() + (long)i * stride);
+                    int pid = Marshal.ReadInt32(e, pidOffset);
+                    if (pid == 0) continue;
+                    List<KeyValuePair<string, string>> list;
+                    if (!result.TryGetValue(pid, out list)) result[pid] = list = new List<KeyValuePair<string, string>>();
+                    list.Add(new KeyValuePair<string, string>(Marshal.PtrToStringUni(Marshal.ReadIntPtr(e, 0)),
+                        Marshal.PtrToStringUni(Marshal.ReadIntPtr(e, IntPtr.Size))));
+                }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        finally { CloseServiceHandle(scm); }
+        return result;
+    }
+
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
@@ -1909,7 +1998,151 @@ static class Jira
 #endregion
 
 #region Datos de fondo
-class ProcStat { public string Name; public double Cpu; public long Mem; }
+// Name es el nombre que muestra el Administrador de tareas; Root es el ejecutable del programa (el que decide si se
+// puede detener); Exes y Pids son todos los procesos que suma, con sus hijos, para detenerlos.
+class ProcStat
+{
+    public string Name, Root; public double Cpu; public long Mem;
+    public readonly HashSet<string> Exes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public readonly List<int> Pids = new List<int>();
+}
+
+// Nombres como la pestaña Procesos del Administrador de tareas: la descripción del archivo ("Google Chrome",
+// "TortoiseGit status cache"); sin descripción, el ejecutable sin ".exe". Cada svchost va aparte con su servicio
+// ("Service Host: Windows Update"), porque el Administrador nunca los junta. Solo lo usa el hilo de fondo.
+static class ProcNames
+{
+    struct Known { public long Created; public string Name; }
+    static readonly Dictionary<int, Known> byPid = new Dictionary<int, Known>();
+    static readonly Dictionary<string, string> descriptions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    static Dictionary<int, List<KeyValuePair<string, string>>> services;
+    static int servicesTick;
+
+    static readonly bool Spanish = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "es";
+    static readonly string HostPrefix = Spanish ? "Host de servicio: " : "Service Host: ";
+
+    // Los grupos de svchost con varios servicios tienen nombre propio en el Administrador.
+    static readonly Dictionary<string, string> Groups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        { "netsvcs", "Local System" },
+        { "LocalSystemNetworkRestricted", "Local System (Network Restricted)" },
+        { "LocalService", "Local Service" },
+        { "LocalServiceNetworkRestricted", "Local Service (Network Restricted)" },
+        { "LocalServiceNoNetwork", "Local Service (No Network)" },
+        { "LocalServiceNoNetworkFirewall", "Local Service (No Network, Firewall)" },
+        { "LocalServiceAndNoImpersonation", "Local Service (No Impersonation)" },
+        { "LocalServicePeerNet", "Local Service (Peer Networking)" },
+        { "NetworkService", "Network Service" },
+        { "NetworkServiceNetworkRestricted", "Network Service (Network Restricted)" },
+        { "NetworkServiceAndNoImpersonation", "Network Service (No Impersonation)" },
+    };
+
+    // Procesos del sistema que lanzan programas sin ser su dueño: lo que abren no se agrupa con ellos (lo que se
+    // abre desde el Explorador o lo que lanza un servicio va aparte, como en el Administrador de tareas).
+    static readonly HashSet<string> Launchers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "System", "Registry", "smss", "csrss", "wininit", "winlogon", "services", "svchost", "lsass", "explorer",
+        "sihost", "userinit", "taskhostw", "RuntimeBroker", "ShellExperienceHost", "StartMenuExperienceHost", "dllhost"
+    };
+
+    // El programa al que pertenece un proceso, como la pestaña Procesos: se sube por los padres hasta el último que
+    // no sea del sistema. Así "Claude" suma Claude Code, PowerShell, git y node que abrió, y Chrome sus pestañas.
+    public static int Root(Dictionary<int, Native.ProcTimes> all, int pid, Dictionary<int, int> memo)
+    {
+        int root;
+        if (memo.TryGetValue(pid, out root)) return root;
+        memo[pid] = pid; // corta ciclos (PID reutilizados)
+        root = pid;
+        Native.ProcTimes me, parent;
+        if (all.TryGetValue(pid, out me) && !Launchers.Contains(me.Name) && me.Parent != pid
+            && all.TryGetValue(me.Parent, out parent) && !Launchers.Contains(parent.Name)
+            && parent.Created <= me.Created) // si el padre es más nuevo, el PID ya es de otro proceso
+            root = Root(all, me.Parent, memo);
+        memo[pid] = root;
+        return root;
+    }
+
+    public static string For(int pid, long created, string exe)
+    {
+        Known k;
+        if (byPid.TryGetValue(pid, out k) && k.Created == created) return k.Name;
+        string name = exe.Equals("svchost", StringComparison.OrdinalIgnoreCase) ? ServiceHost(pid) : Describe(pid, exe);
+        if (name != null) byPid[pid] = new Known { Created = created, Name = name };
+        return name ?? exe; // svchost recién creado sin servicio aún: se reintenta en la próxima muestra
+    }
+
+    // Olvida los procesos que ya no existen.
+    public static void Keep(ICollection<int> alive)
+    {
+        foreach (var pid in byPid.Keys.Where(p => !alive.Contains(p)).ToList()) byPid.Remove(pid);
+    }
+
+    static string Describe(int pid, string exe)
+    {
+        string path = Native.ImagePath(pid);
+        if (path == null) return exe;
+        string d;
+        if (!descriptions.TryGetValue(path, out d))
+        {
+            try { d = (FileVersionInfo.GetVersionInfo(path).FileDescription ?? "").Trim(); } catch { d = ""; }
+            if (d == "") d = exe;
+            if (Is32Bit(path)) d += Spanish ? " (32 bits)" : " (32 bit)"; // como el Administrador: "clm (32 bit)"
+            descriptions[path] = d;
+        }
+        return d;
+    }
+
+    // Lee la arquitectura en la cabecera PE del ejecutable (sin abrir el proceso). En Windows de 64 bits, un
+    // ejecutable x86 corre en WOW64.
+    static bool Is32Bit(string path)
+    {
+        if (!Environment.Is64BitOperatingSystem) return false;
+        try
+        {
+            using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var r = new BinaryReader(f))
+            {
+                f.Position = 0x3C;
+                f.Position = r.ReadInt32() + 4; // e_lfanew → "PE\0\0" y luego Machine
+                return r.ReadUInt16() == 0x014C;  // IMAGE_FILE_MACHINE_I386
+            }
+        }
+        catch { return false; }
+    }
+
+    static string ServiceHost(int pid)
+    {
+        List<KeyValuePair<string, string>> list;
+        if (services == null || (!services.ContainsKey(pid) && Environment.TickCount - servicesTick > 2000))
+        {
+            services = Native.ServicesByPid();
+            servicesTick = Environment.TickCount;
+        }
+        if (!services.TryGetValue(pid, out list) || list.Count == 0) return null;
+        if (list.Count == 1) return HostPrefix + list[0].Value;
+        string group = ServiceGroup(list[0].Key);
+        if (group == null) return HostPrefix + list[0].Value;
+        // El grupo se llama como uno de sus servicios (DcomLaunch, RPCSS): se muestra ese servicio.
+        var same = list.FirstOrDefault(s => s.Key.Equals(group, StringComparison.OrdinalIgnoreCase));
+        if (same.Key != null) return HostPrefix + same.Value;
+        string label;
+        return HostPrefix + (!Spanish && Groups.TryGetValue(group, out label) ? label : group);
+    }
+
+    // El grupo de svchost de un servicio: lo que sigue a "-k" en su ImagePath.
+    static string ServiceGroup(string service)
+    {
+        try
+        {
+            using (var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + service))
+            {
+                var m = Regex.Match(Convert.ToString(key != null ? key.GetValue("ImagePath") : null) ?? "", @"-k\s+(\S+)", RegexOptions.IgnoreCase);
+                return m.Success ? m.Groups[1].Value : null;
+            }
+        }
+        catch { return null; }
+    }
+}
 
 class BuildInfo
 {
@@ -3648,7 +3881,7 @@ class MonitorForm : Form
     readonly InfoPopup menu = new InfoPopup(); // menú desplegable de una tarjeta
     volatile string popupKey;                  // la tarjeta abierta, para el hilo de trabajo
     float timeCpu;
-    volatile float cpuScale = 1, utility = -1;
+    volatile float utility = -1;
     PerformanceCounter utilityCounter;
     bool utilityFailed;
     int calDay; // días desde hoy que muestra la tarjeta del calendario; vuelve a hoy al cerrarla
@@ -3877,7 +4110,6 @@ class MonitorForm : Form
         // ahorro de energía). Si ese contador no está disponible, se usa el tiempo de CPU.
         float u = utility;
         cpu = u >= 0 ? Math.Min(100, u) : timeCpu;
-        cpuScale = timeCpu > 0.5f && u >= 0 ? cpu / timeCpu : 1;
         prevIdle = idle; prevKernel = kernel; prevUser = user;
 
         var m = new Native.MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(Native.MEMORYSTATUSEX)) };
@@ -4402,7 +4634,7 @@ class MonitorForm : Form
                 lines.Add(PanelLine.Spark(cpuHist, phase));
                 foreach (var p in TopProcesses(key, x => x.Cpu))
                 {
-                    var pr = PanelLine.Row(p.Name, p.Cpu.ToString("0.0") + "%").With(StopAction(p.Name));
+                    var pr = PanelLine.Row(p.Name, p.Cpu.ToString("0.0") + "%").With(StopAction(p));
                     pr.PlainRight = true; // texto tenue, como el estado en Jira
                     lines.Add(pr);
                 }
@@ -4423,7 +4655,7 @@ class MonitorForm : Form
                 lines.Add(PanelLine.Spark(ramHist, phase, ramLo, ramHi));
                 foreach (var p in TopProcesses(key, x => x.Mem))
                 {
-                    var pr = PanelLine.Row(p.Name, Fmt.Memory(p.Mem)).With(StopAction(p.Name));
+                    var pr = PanelLine.Row(p.Name, Fmt.Memory(p.Mem)).With(StopAction(p));
                     pr.PlainRight = true;
                     lines.Add(pr);
                 }
@@ -4892,14 +5124,15 @@ class MonitorForm : Form
         return top;
     }
 
-    PanelAction StopAction(string name)
+    PanelAction StopAction(ProcStat p)
     {
-        bool system = Protected.Contains(name);
+        bool system = p.Root != null && Protected.Contains(p.Root);
+        bool gone = p.Pids.Count == 0;
         return new PanelAction
         {
-            Id = "stop:" + name, Icon = Icons.Stop, Confirm = true, Enabled = !system,
-            Tip = system ? "Proceso del sistema: no se puede detener" : "Detener " + name, Label = "Detener",
-            Run = () => StopProcesses(name)
+            Id = "stop:" + p.Name, Icon = Icons.Stop, Confirm = true, Enabled = !system && !gone,
+            Tip = system ? "Proceso del sistema: no se puede detener" : gone ? "Ya no está en ejecución" : "Detener " + p.Name, Label = "Detener",
+            Run = () => StopProcesses(p)
         };
     }
 
@@ -4913,14 +5146,22 @@ class MonitorForm : Form
         };
     }
 
-    void StopProcesses(string name)
+    // Detiene los procesos de la fila por PID: dos filas pueden tener el mismo ejecutable ("Claude" y "Claude Code"
+    // son claude.exe). Si el PID ya es de otro programa (Windows los reutiliza), no se toca.
+    void StopProcesses(ProcStat stat)
     {
+        string name = stat.Name;
         int stopped = 0, failed = 0;
-        foreach (var p in Process.GetProcessesByName(name))
+        foreach (int pid in stat.Pids)
+        {
+            Process p;
+            try { p = Process.GetProcessById(pid); } catch { continue; } // ya terminó
             using (p)
             {
+                if (!stat.Exes.Contains(p.ProcessName)) continue;
                 try { p.Kill(); stopped++; } catch { failed++; }
             }
+        }
         Notice(popup.Key, failed == 0 ? "Detenido: " + name
             : stopped == 0 ? "No se pudo detener " + name + " (sin permiso)"
             : "Detenidos " + stopped + " procesos de " + name + "; " + failed + " sin permiso");
@@ -5046,7 +5287,10 @@ class MonitorForm : Form
     #endregion
 
     #region Fuentes de datos (hilo de fondo)
-    Dictionary<int, TimeSpan> prevCpu = new Dictionary<int, TimeSpan>();
+    // Tiempo de CPU de la muestra anterior por PID, con la hora de creación del proceso: Windows reutiliza los PID,
+    // y sin comparar la hora un proceso nuevo restaba el tiempo del anterior (CPU negativa).
+    struct CpuMark { public long Created; public TimeSpan Used; }
+    Dictionary<int, CpuMark> prevCpu = new Dictionary<int, CpuMark>();
     DateTime prevSample = DateTime.UtcNow;
 
     void SampleUtility()
@@ -5065,51 +5309,59 @@ class MonitorForm : Form
     {
         var now = DateTime.UtcNow;
         double elapsed = (now - prevSample).TotalMilliseconds * Environment.ProcessorCount;
-        var current = new Dictionary<int, TimeSpan>();
+        long prevFt = prevSample.ToFileTimeUtc();
+        var current = new Dictionary<int, CpuMark>();
         var byName = new Dictionary<string, ProcStat>(StringComparer.OrdinalIgnoreCase);
+        // Porcentaje del total de la CPU, como la columna CPU de la pestaña Procesos (desde 2025 usa el tiempo de
+        // CPU, sin la escala de "utilidad" que sí usa el total). Un proceso que arrancó después de la muestra
+        // anterior (git, compiladores…) cuenta todo lo que usó; si no, los procesos cortos no aparecían nunca.
+        Func<int, long, TimeSpan, double> cpuOf = (pid, created, used) =>
+        {
+            current[pid] = new CpuMark { Created = created, Used = used };
+            CpuMark before;
+            TimeSpan from = prevCpu.TryGetValue(pid, out before) && before.Created == created ? before.Used
+                : created >= prevFt ? TimeSpan.Zero : used;
+            return elapsed > 0 ? Math.Max(0, 100.0 * (used - from).TotalMilliseconds / elapsed) : 0;
+        };
         var all = Native.AllProcessTimes();
         if (all != null)
         {
-            long nowFt = now.ToFileTimeUtc(), prevFt = prevSample.ToFileTimeUtc();
+            var roots = new Dictionary<int, int>();
             foreach (var kv in all)
             {
+                int rootPid = ProcNames.Root(all, kv.Key, roots);
+                var root = all[rootPid];
+                string name = ProcNames.For(rootPid, root.Created, root.Name);
                 ProcStat s;
-                if (!byName.TryGetValue(kv.Value.Name, out s)) byName[kv.Value.Name] = s = new ProcStat { Name = kv.Value.Name };
-                long priv = Native.PrivateWorkingSet(kv.Key);
-                if (priv > 0) s.Mem += priv;
-                var used = TimeSpan.FromTicks(kv.Value.Cpu);
-                current[kv.Key] = used;
-                TimeSpan before;
-                // Un proceso que arrancó después de la muestra anterior (git, compiladores…) cuenta todo lo que usó.
-                if (!prevCpu.TryGetValue(kv.Key, out before)) before = kv.Value.Created >= prevFt ? TimeSpan.Zero : used;
-                if (elapsed > 0) s.Cpu += 100.0 * (used - before).TotalMilliseconds / elapsed * cpuScale; // misma escala que el total
+                if (!byName.TryGetValue(name, out s)) byName[name] = s = new ProcStat { Name = name, Root = root.Name };
+                s.Exes.Add(kv.Value.Name);
+                s.Pids.Add(kv.Key);
+                s.Mem += kv.Value.Mem;
+                s.Cpu += cpuOf(kv.Key, kv.Value.Created, TimeSpan.FromTicks(kv.Value.Cpu));
             }
-            prevCpu = current;
-            prevSample = now;
-            return byName.Values.ToList();
+            ProcNames.Keep(all.Keys);
         }
-        foreach (var p in Process.GetProcesses())
-            using (p)
-            {
-                if (p.Id == 0) continue;
-                ProcStat s;
-                if (!byName.TryGetValue(p.ProcessName, out s)) byName[p.ProcessName] = s = new ProcStat { Name = p.ProcessName };
-                long priv = Native.PrivateWorkingSet(p.Id);
-                if (priv >= 0) s.Mem += priv; else try { s.Mem += p.WorkingSet64; } catch { }
-                try
+        else
+        {
+            foreach (var p in Process.GetProcesses())
+                using (p)
                 {
-                    var used = p.TotalProcessorTime;
-                    current[p.Id] = used;
-                    TimeSpan before;
-                    // Un proceso que arrancó después de la muestra anterior (git, compiladores…) cuenta todo lo que usó:
-                    // antes se ignoraba su primera muestra y los procesos cortos no aparecían nunca.
-                    if (!prevCpu.TryGetValue(p.Id, out before))
-                        try { before = p.StartTime.ToUniversalTime() >= prevSample ? TimeSpan.Zero : used; } catch { before = used; }
-                    if (elapsed > 0)
-                        s.Cpu += 100.0 * (used - before).TotalMilliseconds / elapsed * cpuScale; // misma escala que el total
+                    if (p.Id == 0) continue;
+                    ProcStat s;
+                    if (!byName.TryGetValue(p.ProcessName, out s)) byName[p.ProcessName] = s = new ProcStat { Name = p.ProcessName, Root = p.ProcessName };
+                    s.Exes.Add(p.ProcessName);
+                    s.Pids.Add(p.Id);
+                    long priv = Native.PrivateWorkingSet(p.Id);
+                    if (priv >= 0) s.Mem += priv; else try { s.Mem += p.WorkingSet64; } catch { }
+                    try
+                    {
+                        long created;
+                        try { created = p.StartTime.ToUniversalTime().ToFileTimeUtc(); } catch { created = 0; }
+                        s.Cpu += cpuOf(p.Id, created, p.TotalProcessorTime);
+                    }
+                    catch { }
                 }
-                catch { }
-            }
+        }
         prevCpu = current;
         prevSample = now;
         return byName.Values.ToList();
