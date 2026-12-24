@@ -4,6 +4,8 @@ dist/
 
 # Credenciales del cliente OAuth de Google: se comparten por fuera del repositorio
 google-oauth.json
+client_secret*.json
+config.ini
 
 # Varios
 *.bak

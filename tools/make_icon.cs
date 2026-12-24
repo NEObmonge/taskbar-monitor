@@ -1,4 +1,5 @@
-// Genera app.ico (ícono "Anillo") con todos los tamaños que usa Windows, en PNG dentro del .ico.
+// Genera app.ico (el isotipo de Neo en blanco sobre el azul de su design system) con todos los tamaños que usa Windows, en
+// PNG dentro del .ico. Uso: compilarlo con csc junto con src\Logos.cs y src\Format.cs, y ejecutarlo con la ruta de salida.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -43,15 +44,8 @@ static class MakeIcon
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.Clear(Color.Transparent);
                 using (var path = RoundRect(new RectangleF(0, 0, n, n), 14 * k))
-                using (var b = new SolidBrush(Color.FromArgb(0x1f, 0x1f, 0x1f))) g.FillPath(b, path);
-
-                float stroke = Math.Max(6 * k, 2f);
-                var circle = new RectangleF(15 * k, 15 * k, 34 * k, 34 * k);
-                using (var p = new Pen(Color.FromArgb(46, 255, 255, 255), stroke)) g.DrawEllipse(p, circle);
-                using (var p = new Pen(Color.White, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    g.DrawArc(p, circle, -90, 270);
-                float dot = Math.Max(3 * k, 1.3f);
-                using (var b = new SolidBrush(Color.FromArgb(0xEF, 0x9F, 0x27))) g.FillEllipse(b, 15 * k - dot, 32 * k - dot, dot * 2, dot * 2);
+                using (var b = new SolidBrush(Color.FromArgb(0x01, 0x42, 0xFF))) g.FillPath(b, path);
+                Logos.DrawNeo(g, new RectangleF(0, 0, n, n), (n <= 24 ? 54 : 46) * k, Color.White); // en chico ocupa más, para que se lea
             }
             using (var ms = new MemoryStream()) { bmp.Save(ms, ImageFormat.Png); return ms.ToArray(); }
         }

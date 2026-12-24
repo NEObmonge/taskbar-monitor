@@ -6,7 +6,7 @@ using System.Windows.Automation;
 
 // Abre un enlace, pero si ya hay una pestaña con esa página en Chrome, Edge, Brave o Firefox, la enfoca en vez de
 // abrir otra. Las pestañas se reconocen por su título (UI Automation no da la dirección de cada pestaña), así que
-// se pasa un texto que aparece en el título de esa página, por ejemplo "[NEO-23710]" en Jira.
+// se pasa un texto que aparece en el título de esa página, por ejemplo "[NEO-123]" en Jira.
 static class BrowserTabs
 {
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -22,7 +22,7 @@ static class BrowserTabs
         {
             try { if (!string.IsNullOrEmpty(titleHint) && Focus(titleHint)) return; }
             catch (Exception ex) { Program.LogError(ex); }
-            Native.Open(url);
+            Native.OpenWeb(url);
         }) { IsBackground = true }.Start();
     }
 
@@ -36,58 +36,37 @@ static class BrowserTabs
         return null;
     }
 
-    // Cierra las pestañas cuyo título tenga ese texto, con su propio botón de cerrar (sin traer el navegador al frente).
-    public static void Close(string titleHint)
-    {
-        new System.Threading.Thread(() =>
-        {
-            try
-            {
-                foreach (var tab in Tabs(titleHint))
-                {
-                    var button = tab.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
-                    object pattern;
-                    if (button != null && button.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))
-                    {
-                        ((InvokePattern)pattern).Invoke();
-                        Program.Log("Pestaña cerrada: " + titleHint);
-                    }
-                }
-            }
-            catch (Exception ex) { Program.LogError(ex); }
-        }) { IsBackground = true }.Start();
-    }
+    delegate bool EnumProc(IntPtr hwnd, IntPtr param);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr param);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder text, int max);
 
-    // Títulos de las pestañas que se están viendo: la seleccionada en cada ventana del navegador.
-    public static System.Collections.Generic.List<string> SelectedTitles()
+    // Los títulos de las ventanas de los navegadores, que son los de la pestaña que se está viendo en cada una.
+    public static System.Collections.Generic.List<string> WindowTitles()
     {
         var titles = new System.Collections.Generic.List<string>();
-        foreach (var tab in Tabs(""))
+        var pids = Pids();
+        if (pids.Count == 0) return titles;
+        EnumWindows((hwnd, _) =>
         {
-            object pattern;
-            if (tab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern) && ((SelectionItemPattern)pattern).Current.IsSelected)
-                titles.Add(tab.Current.Name);
-        }
+            uint pid;
+            if (!IsWindowVisible(hwnd) || GetWindowThreadProcessId(hwnd, out pid) == 0 || !pids.Contains((int)pid)) return true;
+            var text = new System.Text.StringBuilder(512);
+            if (GetWindowText(hwnd, text, text.Capacity) > 0) titles.Add(text.ToString());
+            return true;
+        }, IntPtr.Zero);
         return titles;
     }
 
-    static System.Collections.Generic.List<AutomationElement> Tabs(string hint)
+    static System.Collections.Generic.HashSet<int> Pids()
     {
-        var found = new System.Collections.Generic.List<AutomationElement>();
-        var pids = Browsers.SelectMany(n => Process.GetProcessesByName(n)).Select(p => { int id = p.Id; p.Dispose(); return id; }).ToList();
-        if (pids.Count == 0) return found;
-        foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
-        {
-            if (!pids.Contains(window.Current.ProcessId)) continue;
-            foreach (AutomationElement tab in window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem)))
-                if (tab.Current.Name.IndexOf(hint, StringComparison.OrdinalIgnoreCase) >= 0) found.Add(tab);
-        }
-        return found;
+        return new System.Collections.Generic.HashSet<int>(Browsers.SelectMany(n => Process.GetProcessesByName(n)).Select(p => { int id = p.Id; p.Dispose(); return id; }));
     }
 
     static bool Focus(string hint)
     {
-        var pids = Browsers.SelectMany(n => Process.GetProcessesByName(n)).Select(p => { int id = p.Id; p.Dispose(); return id; }).ToList();
+        var pids = Pids();
         if (pids.Count == 0) return false;
         // Todas las ventanas de los navegadores: un mismo proceso puede tener varias.
         foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))

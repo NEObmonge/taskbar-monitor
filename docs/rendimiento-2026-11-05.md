@@ -1,5 +1,7 @@
 # Medición de recursos — 2026-11-05, 09:11 → 10:11 (1 h, uso normal)
 
+> Histórico: mide la versión de ese día. La app cambió mucho desde entonces (ya no tiene sesiones de Claude ni historial de CPU).
+
 Versión 1.1.0.0. Hay dos fuentes:
 - **Externa:** `tools/medir.ps1`, una muestra cada 5 s, 599 filas, guardada en `dist/medicion.csv`.
 - **Interna:** `Profiler.cs` con `Profile=1` en config.ini. Escribe un renglón por tramo y por minuto en `%LOCALAPPDATA%\TaskbarMonitor\perfil.csv`.
